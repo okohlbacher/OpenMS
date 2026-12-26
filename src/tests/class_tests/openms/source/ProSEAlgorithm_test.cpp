@@ -3569,8 +3569,13 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
 #else
   const bool unbound = true;
 #endif
-  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound
-  TEST_EQUAL(overlapped.shared.files_overlapped, unbound && !SysInfo::ompThreadCountIsGlobal())
+#ifdef KMP_VERSION_MAJOR
+  const bool libomp = true; // LLVM's OpenMP runtime crashes after threads that created OpenMP tasks have ended
+#else
+  const bool libomp = false;
+#endif
+  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound, but not with libomp
+  TEST_EQUAL(overlapped.shared.files_overlapped, !libomp && unbound && !SysInfo::ompThreadCountIsGlobal())
 
   // An unreadable third file fails on the main thread while the second one is post-processed next to it: the second
   // file still reaches the consumer, as without the overlap.
