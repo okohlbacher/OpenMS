@@ -1609,6 +1609,22 @@ START_SECTION([EXTRA] the chunked layout of the reference implementation)
 }
 END_SECTION
 
+START_SECTION([EXTRA] Numpress and plain chunks in one spectrum)
+{
+  // MzPeakFile_mixed_chunks.mzpeak: two Thermo profile spectra (5780 and 6128 of PXD000001) in the chunked layout. The
+  // m/z values are Numpress encoded, but a chunk of one point is stored plainly, its m/z as the chunk start only.
+  PeakMap exp;
+  MzPeakFile().load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_mixed_chunks.mzpeak"), exp);
+  TEST_EQUAL(exp.getNrSpectra(), 2)
+  ABORT_IF(exp.getNrSpectra() != 2)
+  TEST_EQUAL(exp[0].size(), 758)
+  TEST_EQUAL(exp[1].size(), 574)
+  TEST_REAL_SIMILAR(exp[0].back().getMZ(), 1952.915967079142) // the chunk of one point
+  TEST_TRUE(exp[0].isSorted())
+  TEST_TRUE(exp[1].isSorted())
+}
+END_SECTION
+
 START_SECTION([EXTRA] CV parameter values are numbers in any C locale)
 {
   // MzPeakFile_cv_numbers.mzpeak: MzPeakFile_1.mzpeak with a parameters column (of the reference writer's type) added to

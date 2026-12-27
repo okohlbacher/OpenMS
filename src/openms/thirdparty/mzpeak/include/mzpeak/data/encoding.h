@@ -87,7 +87,8 @@ private:
   /// model parameters and integer indices, not a list of values, so a dimension
   /// holding any grid rows cannot go through the list-shaped pipeline below and
   /// is decoded here -- all of its rows, grid and plain alike, because a
-  /// consuming read leaves the columns to exactly one reader.
+  /// consuming read leaves the columns to exactly one reader.  A main axis that
+  /// can mix Numpress and plain rows is decoded here, too.
   template <typename N, typename V>
   void grid(const ArrayIndex::Dimension& dim,
             const N& null_decoder,
@@ -228,8 +229,11 @@ void Decoder<T>::decode_with_nulls(const ArrayIndex::Dimension& dim,
 {
   // Before `values_entry()`: on a secondary axis that mixes plain and grid rows
   // it names the plain column, and dispatching on it alone dropped the grid
-  // rows without a word.
-  if (std::ranges::any_of(dim.entries, &Transformer::Grid::is_grid_encoded)) {
+  // rows without a word.  The same goes for a main axis with a Numpress column,
+  // whose plain chunks (e.g. of one point) have no Numpress bytes.
+  if (std::ranges::any_of(dim.entries, &Transformer::Grid::is_grid_encoded) ||
+      (dim.is_main_axis() && dim.entry_with(Schema::BufferFormat::ChunkTransform) &&
+       dim.entry_with(Schema::BufferFormat::ChunkValues))) {
     grid<N, V>(dim, null_decoder, v);
     return;
   }
@@ -321,7 +325,8 @@ void Decoder<T>::grid(const ArrayIndex::Dimension& dim,
                                          : std::shared_ptr<Util::Slice::Raw>();
   };
   const std::shared_ptr<Util::Slice::Raw> grid_raw =
-      take(signals_->column(*grid_entry));
+      grid_entry != dim.entries.end() ? take(signals_->column(*grid_entry))
+                                      : std::shared_ptr<Util::Slice::Raw>();
   const std::shared_ptr<Util::Slice::Raw> values_raw =
       take(signals_->column(dim, main_axis ? BF::ChunkValues : BF::ChunkSecondary));
   const std::shared_ptr<Util::Slice::Raw> bytes_raw =

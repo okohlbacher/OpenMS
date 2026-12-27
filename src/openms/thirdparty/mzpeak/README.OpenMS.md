@@ -44,6 +44,7 @@ the OpenMS interface.
 - `src/util/manager.cpp`: use `major_version` to avoid the glibc `major()` macro.
 - `src/util/numpress.cpp`: includes `OpenMS/FORMAT/MSNUMPRESS/MSNumpress.h` (the copy that
   libOpenMS compiles) instead of the meson subproject's `MSNumpress.hpp`.
+- `include/mzpeak/data/encoding.h`: a main axis with Numpress and plain chunks is decoded row by row.
 - `src/util/planner.cpp`: the unused `#include <print>` is dropped (libstdc++ 13 has no
   `<print>`).
 - Writer: `SpectrumData` / `Util::SpectrumMetaRow` carry a scan-level ion mobility
