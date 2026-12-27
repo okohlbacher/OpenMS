@@ -295,7 +295,10 @@ ArrayIndex::ArrayIndex(EntityType entity_type, const json::object& obj)
 
         entry.array_type =
             PSI::array_type_from_string(eo.at("array_type").as_string());
-        entry.unit = eo.at("unit").as_string();
+        // null or absent for an array without a unit, e.g. the index column
+        if (auto u = eo.find("unit"); u != eo.end() && u->value().is_string()) {
+          entry.unit = u->value().as_string();
+        }
 
         if (auto bp = eo.find("buffer_priority");
             bp != eo.end() && bp->value().is_string()) {

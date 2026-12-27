@@ -1567,6 +1567,18 @@ START_SECTION([EXTRA] a file of the reference implementation)
 }
 END_SECTION
 
+START_SECTION([EXTRA] an array index that lists the index column without a unit)
+{
+  // MzPeakFile_index_unit.mzpeak: MzPeakFile_1.mzpeak with the entry of point.spectrum_index added to its array index
+  // as in the example of the specification: "buffer_format": "index", "unit": null
+  PeakMap expected, exp;
+  MzPeakFile().load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), expected);
+  MzPeakFile().load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_index_unit.mzpeak"), exp);
+  TEST_EQUAL(exp.getNrSpectra(), expected.getNrSpectra())
+  TEST_TRUE(exp.getSpectra() == expected.getSpectra())
+}
+END_SECTION
+
 START_SECTION([EXTRA] the chunked layout of the reference implementation)
 {
   // MzPeakFile_small_chunked.mzpeak: test/files/small.chunked.mzpeak of https://github.com/okohlbacher/mzpeak-openms,

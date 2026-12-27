@@ -42,6 +42,7 @@ the OpenMS interface.
   retain it at `MetadataDetail::Full` (and at `MetadataDetail::Deferred`, through
   `SpectrumExtras::fill()`).
 - `src/util/manager.cpp`: use `major_version` to avoid the glibc `major()` macro.
+- `src/data/array_index.cpp`: an entry of the array index may have no `unit` (null or absent).
 - `src/util/numpress.cpp`: includes `OpenMS/FORMAT/MSNUMPRESS/MSNumpress.h` (the copy that
   libOpenMS compiles) instead of the meson subproject's `MSNumpress.hpp`.
 - `src/util/planner.cpp`: the unused `#include <print>` is dropped (libstdc++ 13 has no
