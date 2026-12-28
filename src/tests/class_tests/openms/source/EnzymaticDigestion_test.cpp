@@ -15,6 +15,7 @@
 #include <string_view>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/CHEMISTRY/DigestionEnzymeProtein.h>
+#include <algorithm>
 #include <random>
 #include <set>
 #include <vector>
@@ -346,6 +347,45 @@ START_SECTION([EXTRA] digestUnmodified honors SPEC_NONE / SPEC_SEMI (pair output
   ed_full.setSpecificity(EnzymaticDigestion::SPEC_FULL); // default, but explicit
   ed_full.digestUnmodified(s2, out_pairs, 1, 100);
   TEST_EQUAL(out_pairs.size(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] semi-specific digestion of all enzymes: every product with one end at a site)
+{
+  // the sequences start with D, K, M: enzymes that cut before a residue (Asp-N, Lys-N) have a site at the sequence start
+  const std::vector<std::string> sequences = {"DAAGDEEKDLLRPDW", "KAAGKEEDKPLMRDK", "MDAKFWDLYKRMEAG"};
+  std::vector<std::string> enzymes;
+  ProteaseDB::getInstance()->getAllNames(enzymes);
+  for (const std::string& name : enzymes)
+  {
+    if (name == EnzymaticDigestion::UnspecificCleavage) { continue; }
+    EnzymaticDigestion full, semi;
+    full.setEnzyme(ProteaseDB::getInstance()->getEnzyme(name));
+    full.setMissedCleavages(0);
+    semi.setEnzyme(ProteaseDB::getInstance()->getEnzyme(name));
+    semi.setSpecificity(EnzymaticDigestion::SPEC_SEMI);
+    semi.setMissedCleavages(1);
+    for (const std::string& sequence : sequences)
+    {
+      std::vector<std::pair<Size, Size>> spans;
+      full.digestUnmodified(sequence, spans, 1, sequence.size());
+      std::set<Size> sites = {0, sequence.size()};
+      for (const auto& span : spans) { sites.insert(span.first); }
+      std::set<std::pair<Size, Size>> expected;
+      for (Size start = 0; start < sequence.size(); ++start)
+      {
+        for (Size end = start + 1; end <= sequence.size(); ++end)
+        {
+          const Size missed = static_cast<Size>(std::count_if(sites.begin(), sites.end(), [&](Size s) { return start < s && s < end; }));
+          if (missed <= 1 && (sites.count(start) || sites.count(end))) { expected.emplace(start, end - start); }
+        }
+      }
+      semi.digestUnmodified(sequence, spans, 1, sequence.size());
+      const std::set<std::pair<Size, Size>> products(spans.begin(), spans.end());
+      if (products != expected) { STATUS(name << " " << sequence << ": " << products.size() << " of " << expected.size()) }
+      TEST_TRUE(products == expected)
+    }
+  }
 }
 END_SECTION
 

@@ -174,6 +174,8 @@ namespace OpenMS
     auto fwd = cleavage_positions.cbegin();
     auto bwd = cleavage_positions.crbegin(); // Reverse iterator!
     ++fwd; ++bwd;
+    // A site at the sequence start itself (Asp-N, Lys-N: a sequence that starts with D or K) repeats the first position
+    while (fwd != cleavage_positions.cend() && *fwd == first_c) { ++fwd; }
     // Iterate from both sides of sequence (by calculating shift from start/end)
     for (int shift = 1;shift < lgth;++shift)
     {
