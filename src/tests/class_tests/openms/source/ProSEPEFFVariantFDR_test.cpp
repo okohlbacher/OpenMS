@@ -1442,6 +1442,121 @@ START_SECTION(([EXTRA] mapToParents(): the hits that count for the score of a lo
 }
 END_SECTION
 
+START_SECTION(std::shared_ptr<const FragmentIndex::ExcludedPeptides> excludedPeptides() const)
+{
+  // THQPSANLDIK (33-43) with S37A; the peptides that are not searched for the windows because protein Q has them with I and L
+  // exchanged
+  const string variant_peptide = "THQPAANLDIK";
+  const auto exchanged = [](string s)
+  {
+    for (char& c : s) { c = c == 'I' ? 'L' : c == 'L' ? 'I' : c; }
+    return s;
+  };
+  const auto excluded = [&](const string& other, const ProSEPEFF::Settings& s)
+  {
+    vector<FASTAFile::FASTAEntry> db{entry("P", "(37|A)", P01), entry("Q", "", other)};
+    ProSEPEFF peff;
+    peff.addVariantWindows(db, s);
+    const auto peptides = peff.excludedPeptides();
+    return ListUtils::concatenate(vector<string>(peptides->begin(), peptides->end()), ",");
+  };
+  ProSEPEFF::Settings s = settings(20);
+  TEST_STRING_EQUAL(exchanged(variant_peptide), "THQPAANIDLK")
+  TEST_STRING_EQUAL(excluded("MGGKTHQPAANIDLKGGR", s), variant_peptide)
+  TEST_STRING_EQUAL(excluded("MGGKTHQPSANIDLKGGR", s), "") // (the reference peptide, not that of the variant)
+  TEST_STRING_EQUAL(excluded("MGGKTHQPAANIDLKGGRTHQPAANLDIK", s), "") // also with the same sequence: found for both
+  // only if it is a peptide of the search: cleavage sites, an initial M cut off
+  TEST_STRING_EQUAL(excluded("MGGATHQPAANIDLKGGR", s), "")
+  TEST_STRING_EQUAL(excluded("MTHQPAANIDLKGGR", s), variant_peptide)
+  s.clip_nterm_methionine = false;
+  TEST_STRING_EQUAL(excluded("MTHQPAANIDLKGGR", s), "")
+  s = settings(20);
+  s.full_specificity = false;
+  TEST_EQUAL(ListUtils::contains(ListUtils::create<string>(excluded("MGGATHQPAANIDLKGGR", s)), variant_peptide), true)
+  TEST_EQUAL(ListUtils::contains(ListUtils::create<string>(excluded("MGGATHQPAANIDLAGGR", s)), variant_peptide), false)
+  s = settings(0);
+  s.segment_decoys = false; // non-specific
+  TEST_STRING_EQUAL(excluded("MGGKTHQPAANIDLKGGR", s), "")
+
+  // a variant without a peptide of its own is not tested (without missed cleavages; with one, its longer peptides are)
+  const auto fdr = [&](const string& other, const Size missed_cleavages)
+  {
+    ProSEPEFF::Settings t = settings(20);
+    t.missed_cleavages = missed_cleavages;
+    vector<FASTAFile::FASTAEntry> entries{entry("P", "(37|A)", P01), entry("Q", "", other)};
+    ProSEPEFF peff;
+    peff.addVariantWindows(entries, t);
+    return make_pair(peff.getLoci()[0].testable, peff.getLoci()[0].nulls);
+  };
+  TEST_EQUAL(fdr("MGGKTHQPAANIDLKGGR", 0) == make_pair(false, Size(0)), true)
+  TEST_EQUAL(fdr("MGGK" + variant_peptide + "GGR", 0) == make_pair(false, Size(0)), true)
+  TEST_EQUAL(fdr("MGGKGGR", 0) == make_pair(true, Size(20)), true)
+  TEST_EQUAL(fdr("MGGKTHQPAANIDLKGGR", 1) == make_pair(true, Size(20)), true)
+  // also if its segment has too few nulls (A12V; A13G has a peptide of its own); and only peptides in the length range count
+  // (E4A: MSDAVGK or, without the initial M, SDAVGK)
+  const auto testable = [](vector<FASTAFile::FASTAEntry> entries, const Size nulls, const Size min_length = 7, const Size max_length = 40)
+  {
+    ProSEPEFF::Settings t = settings(nulls);
+    t.missed_cleavages = 0;
+    t.peptide_min_length = min_length;
+    t.peptide_max_length = max_length;
+    ProSEPEFF peff;
+    peff.addVariantWindows(entries, t);
+    string out;
+    for (const ProSEPEFF::Locus& locus : peff.getLoci()) { out += locus.testable ? (locus.nulls > 0 ? "t" : "f") : "-"; }
+    return out; // per locus: tested, too few nulls, not testable
+  };
+  TEST_STRING_EQUAL(testable({entry("P", "(12|V)(13|G)", "MKAAAAAAAAAAAAAK" + P01), entry("Q", "", "MGGKAAAAAAAAAVAAAKGGR")}, 10), "-f")
+  TEST_STRING_EQUAL(testable({entry("P", "(4|A)", "MSDEVGKAAR" + P01), entry("Q", "", "MGGKMSDAVGKGGR")}, 20), "-")
+  TEST_STRING_EQUAL(testable({entry("P", "(4|A)", "MSDEVGKAAR" + P01), entry("Q", "", "MGGKSDAVGKGGR")}, 20, 6, 6), "-")
+  TEST_STRING_EQUAL(testable({entry("P", "(4|A)", "MSDEVGKAAR" + P01), entry("Q", "", "MGGKGGR")}, 20), "t")
+
+  // Complete searches of the spectrum of Q: its peptide, on Q, and no evidence of the variant. The same if a null has the peptide
+  // (with one hit per spectrum, the hit would be removed), and in chunks. (MPNASTICYWDLK (15-27) with A18G: of two peptides with
+  // the same score, the hit is the first in the alphabet, that with I before L.)
+  vector<FASTAFile::FASTAEntry> db{entry("P", "(18|G)", P01)};
+  ProSEPEFF windows;
+  windows.addVariantWindows(db, settings(20));
+  string null_peptide;
+  for (const FASTAFile::FASTAEntry& e : db)
+  {
+    const ProSEPEFF::Window* w = windows.find(e.identifier);
+    if (w == nullptr || !w->null) { continue; }
+    const string peptide = e.sequence.substr(14 - w->shift, 13);
+    if (peptide < exchanged(peptide)) { null_peptide = peptide; }
+  }
+  ABORT_IF(null_peptide.size() != 13)
+  for (const string& peptide : {exchanged("MPNGSTICYWDLK"), exchanged(null_peptide)})
+  {
+    for (const int chunk_size : {0, 1})
+    {
+      PeakMap spectra;
+      spectra.addSpectrum(makeSpectrum(AASequence::fromString(peptide), 0));
+      ProSEAlgorithm algorithm;
+      Param extra;
+      extra.setValue("database:peff_variants", "simple");
+      extra.setValue("database:peff_nulls", 20);
+      extra.setValue("database:chunk_size", chunk_size);
+      extra.setValue("report:top_hits", 1);
+      algorithm.setParameters(searchParameters(extra));
+      vector<ProteinIdentification> proteins;
+      PeptideIdentificationList ids;
+      TEST_EQUAL(algorithm.search(spectra, {entry("P", "(18|G)", P01), entry("Q", "", "MGGK" + peptide + "GGR")}, proteins, ids)
+                 == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
+      ABORT_IF(algorithm.getVariantWindows() == nullptr)
+      TEST_EQUAL(ids.size(), 1)
+      ABORT_IF(ids.size() != 1)
+      const PeptideHit& best = ids[0].getHits()[0];
+      TEST_STRING_EQUAL(best.getSequence().toString(), peptide)
+      TEST_EQUAL(best.metaValueExists(ProSEPEFF::variantMetaValue()), false)
+      TEST_EQUAL(best.getPeptideEvidences().size(), 1)
+      TEST_STRING_EQUAL(best.getPeptideEvidences()[0].getProteinAccession(), "Q")
+      TEST_EQUAL(supported(*algorithm.getVariantWindows(), 0.05).size(), 0)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] storeVariantStatus(): q-value, fragment ions next to the variant, variants of the same mass))
 {
   // G71A and S73T of GWSADELK have the same mass; T85A; H79S: not found; L77I: not searched

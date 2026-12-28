@@ -1014,9 +1014,10 @@ namespace OpenMS
     mod_tables_initialized_ = false;
   }
 
-  void FragmentIndex::setPeptideRegions(std::shared_ptr<const PeptideRegions> regions)
+  void FragmentIndex::setPeptideRegions(std::shared_ptr<const PeptideRegions> regions, std::shared_ptr<const ExcludedPeptides> excluded)
   {
     peptide_regions_ = std::move(regions);
+    excluded_peptides_ = std::move(excluded);
   }
 
   void FragmentIndex::setModificationExclusions(std::shared_ptr<const ModificationExclusions> exclusions)
@@ -2174,7 +2175,8 @@ namespace OpenMS
         // getProteinOccurrences() relies on this loop treating spans with equal residues alike: whether a span is
         // skipped and which entries it gets depend on its residues only (and, for protein-terminal modifications,
         // which hasProteinOccurrences() excludes, on its position in the protein). A span outside the region of its entry
-        // (setPeptideRegions()) is no occurrence at all: the entry holds the residues of a protein, but not as a protein.
+        // (setPeptideRegions()), or an excluded one, is no occurrence at all: the entry holds the residues of a protein, but
+        // not as a protein.
         const std::pair<Size, Size>* const region = peptideRegion_(protein);
         for (const pair<size_t, size_t>& digested_peptide : digested_peptides)
         {
@@ -2194,6 +2196,7 @@ namespace OpenMS
               continue;
             }
             if (!matchesMotif_(sub.data(), sub.size())) continue; // peptide:motif
+            if (region != nullptr && excluded_peptides_ != nullptr && excluded_peptides_->contains(sub)) { continue; }
           }
 
           emit_entries(tid, protein_idx, digested_peptide.first, digested_peptide.second, dedup_spans);

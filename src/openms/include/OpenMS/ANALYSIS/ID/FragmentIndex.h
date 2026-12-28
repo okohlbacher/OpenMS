@@ -22,6 +22,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -290,6 +292,8 @@ namespace OpenMS
     /// Per FASTA identifier: the region [first, second) (0-based residue positions) of the entry that its peptides
     /// must overlap (see setPeptideRegions())
     using PeptideRegions = std::unordered_map<std::string, std::pair<Size, Size>>;
+    /// Peptide sequences that the entries with a region do not get (see setPeptideRegions())
+    using ExcludedPeptides = std::set<std::string, std::less<>>;
 
     /** @brief Restricts the peptides of some entries to those that overlap a region of the entry.
      *
@@ -303,10 +307,13 @@ namespace OpenMS
      * The regions are kept by clear() and apply to every later build(); nullptr (the default) or an empty map restricts
      * nothing. A region beyond the end of its entry restricts the peptides to those that reach into it, none if it starts
      * past the end.
+     * The peptides in @p excluded are not indexed for the entries with a region either (they are for the others; not used in
+     * peptide-mass mode).
      *
      * @param[in] regions The regions by identifier (shared, not copied; must not change while the index is built)
+     * @param[in] excluded Sequences of peptides (likewise; nullptr: none)
      */
-    void setPeptideRegions(std::shared_ptr<const PeptideRegions> regions);
+    void setPeptideRegions(std::shared_ptr<const PeptideRegions> regions, std::shared_ptr<const ExcludedPeptides> excluded = nullptr);
 
     /// The regions of setPeptideRegions() (nullptr if none were set)
     const std::shared_ptr<const PeptideRegions>& getPeptideRegions() const noexcept { return peptide_regions_; }
@@ -1180,6 +1187,8 @@ protected:
 
     /// setPeptideRegions(): the regions that restrict the peptides of some entries (nullptr: none)
     std::shared_ptr<const PeptideRegions> peptide_regions_;
+    /// setPeptideRegions(): the peptides that these entries do not get (nullptr: none)
+    std::shared_ptr<const ExcludedPeptides> excluded_peptides_;
 
     /// setModificationExclusions(): the variable modifications excluded at residues of some entries (nullptr: none)
     std::shared_ptr<const ModificationExclusions> modification_exclusions_;

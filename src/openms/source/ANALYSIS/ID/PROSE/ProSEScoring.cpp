@@ -882,7 +882,7 @@ namespace OpenMS
 
   void ProSEAlgorithm::setPeptideRegions_(FragmentIndex& index, const std::shared_ptr<const ProSEPEFF>& peff)
   {
-    index.setPeptideRegions(peff ? peff->peptideRegions() : nullptr);
+    index.setPeptideRegions(peff ? peff->peptideRegions() : nullptr, peff ? peff->excludedPeptides() : nullptr);
     index.setModificationExclusions(peff ? peff->modificationExclusions() : nullptr);
   }
 

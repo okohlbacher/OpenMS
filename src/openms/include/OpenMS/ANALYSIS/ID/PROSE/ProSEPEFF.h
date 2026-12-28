@@ -102,6 +102,7 @@ namespace OpenMS
    *   for the mass shift (S -> A or Y -> F with an oxidized M, also if two are): it has the composition of the reference
    *   peptide with the others. Nor one that has nearly (0.05 Da) that composition, unless the peptide ends at the variant
    *   residue: Q -> K (without a cut at the K), or L -> P and D -> V with an oxidized M. (They remain PSMs of the variant.)
+   *   Nor a peptide that a protein of the database has as well (with I and L exchanged, it is not searched: excludedPeptides()).
    * - Sorted by the higher of the two scores, the FDR of the first loci is estimated as (1 + losing loci) / (nulls * winning
    *   loci) (Emery et al., RECOMB 2020, max method). getLocusQValues() has the q-values.
    * The q-value is that of the locus: which of its variants it is, only the fragment ions between them tell
@@ -171,7 +172,8 @@ namespace OpenMS
       Size nulls = 0;                ///< its nulls (0: not tested, the segment has not enough of them, or no searched
                                      ///< peptide of the protein holds it)
       bool testable = false;         ///< with Settings::nulls: whether a searched peptide can count for its score (see class
-                                     ///< description): one that holds the variant residue, or for K -> Q and Q -> K ends there
+                                     ///< description): one that holds the variant residue, or for K -> Q and Q -> K ends there,
+                                     ///< and is none of a protein (also with I and L exchanged)
     };
 
     /// The kind of an annotated variant
@@ -291,6 +293,12 @@ namespace OpenMS
     /// The regions of the windows, for FragmentIndex::setPeptideRegions()
     std::shared_ptr<const FragmentIndex::PeptideRegions> peptideRegions() const { return regions_; }
 
+    /// The peptides not to index for the windows (FragmentIndex::setPeptideRegions()): a protein of the database has them with
+    /// I and L exchanged, but none with the same sequence. No spectrum tells the two apart, so only that of the protein is
+    /// searched. (Unless the variant is at a terminus of its protein and has a protein-terminal modification: not searched
+    /// either.) Their decoys are searched. Empty for a non-specific digestion.
+    std::shared_ptr<const FragmentIndex::ExcludedPeptides> excludedPeptides() const { return excluded_peptides_; }
+
     /**
      * @brief The variable modifications not to apply at the variant residue of a window, for
      * FragmentIndex::setModificationExclusions(): those that turn it into the reference residue
@@ -307,6 +315,7 @@ namespace OpenMS
      * residue (the reference peptide then, e.g. found there by PeptideIndexing), otherwise moved to the protein (decoy protein) at the protein position (with
      * the residues before and after it in the window). Repeated evidences are merged. 'protein_references' and
      * 'target_decoy' are updated as PeptideIndexing sets them. The protein hits of windows are replaced by hits of their proteins (if not present).
+     * A hit gets variantMetaValue() unless another entry has the peptide, too.
      *
      * With nulls, the scores of the loci are updated with the best hit of every spectrum (so the hits must have the search
      * engine scores, best first), then the hits that only windows of nulls hold are removed, and identifications
@@ -381,6 +390,8 @@ namespace OpenMS
     std::vector<VariantStatus> status_;
     /// modificationExclusions()
     std::shared_ptr<FragmentIndex::ModificationExclusions> exclusions_ = std::make_shared<FragmentIndex::ModificationExclusions>();
+    /// excludedPeptides()
+    std::shared_ptr<FragmentIndex::ExcludedPeptides> excluded_peptides_ = std::make_shared<FragmentIndex::ExcludedPeptides>();
     std::string decoy_prefix_;                    ///< of the last addDecoys()
     std::set<std::string> fixed_modifications_;   ///< Settings::fixed_modifications, by ResidueModification::getFullId()
     std::vector<Locus> loci_; ///< getLoci()

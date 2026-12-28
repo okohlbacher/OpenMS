@@ -6707,6 +6707,11 @@ add_test(NAME "TOPP_ProSE_peff_variant_fdr" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=
 # (-absdiff: best_q depends on the number of target PSMs, see Test 6)
 add_test("TOPP_ProSE_peff_variant_fdr_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.tsv
   -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr_status.tsv -absdiff 0.002)
+# none of them without a PSM in the output
+set(_command ${_prose_peff_fdr} -Search:rescore false -Search:FDR:PSM 0.0001 -in ${_prose_peff_spectra}
+  -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_no_psms.tmp.idXML)
+add_test(NAME "TOPP_ProSE_peff_variant_fdr_no_psms" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
+  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 0 of 24 tested .* 0 at 1 %" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # only the variants of -Search:database:peff_targets (a protein, a variant), and a warning for one that is not annotated
 set(_command ${_prose_peff_fdr} -Search:rescore false -in ${_prose_peff_spectra}
   -Search:database:peff_targets P15336 Q8N8F7:58G Q99999

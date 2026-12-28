@@ -639,9 +639,11 @@ class ProSE :
                           "detected' only if it was searched. 'variant_q' (-Search:database:peff_nulls) is the q-value over all "
                           "inputs of what is tested, the mass shift between two cleavage sites ('locus'): all variants with the "
                           "same 'locus' have it, also those of other proteins and those without a PSM. It supports a variant only "
-                          "if the variant has PSMs of its own ('psms'); the q-values of the PSMs are none of the variants. "
+                          "if the variant has PSMs of its own ('psms'; for a list of a few dozen variants better one at a q-value <= "
+                          "0.01, 'psms_q'); the q-values of the PSMs are none of the variants. "
                           "'variant_fdr' says whether the variant was tested, or why not ('off': without nulls, 'too_few_nulls', "
-                          "'not_testable': no searched peptide could count for it, 'stop_gain'); a tested variant without "
+                          "'not_testable': no searched peptide could count for it, e.g. because all are peptides of a protein as well, "
+                          "with I and L taken as the same, 'stop_gain'); a tested variant without "
                           "'variant_q': no PSM that counts for it or for its nulls. The other columns "
                           "help to judge a variant: the bonds next to its residue with a fragment ion (0 to 2), the variants of "
                           "the same mass between the same two cleavage sites that no fragment ion tells apart from it (both need "
@@ -2216,17 +2218,30 @@ class ProSE :
       // reported at the end, after the other outputs --
       const std::string out_variant_status = getStringOption_("out_variant_status");
       bool variant_status_failed = false;
-      if (const std::shared_ptr<const ProSEPEFF> peff = sse.getVariantWindows(); peff != nullptr)
+      const std::shared_ptr<const ProSEPEFF> peff = sse.getVariantWindows();
+      std::vector<const PeptideIdentificationList*> runs;
+      for (const ProSEAlgorithm::SearchResult& result : mfres.per_file)
+      {
+        if (result.exit_code == ProSEAlgorithm::ExitCodes::EXECUTION_OK) { runs.push_back(&result.peptide_ids); }
+      }
+      if (peff != nullptr)
       {
         const std::vector<ProSEPEFF::Locus>& loci = peff->getLoci();
-        const std::vector<double> q_values = peff->getLocusQValues();
-        const Size tested = std::count_if(loci.begin(), loci.end(), [](const ProSEPEFF::Locus& locus) { return locus.nulls > 0; });
-        const auto supported = [&q_values](double level)
+        if (const Size tested = std::count_if(loci.begin(), loci.end(), [](const ProSEPEFF::Locus& locus) { return locus.nulls > 0; });
+            tested > 0)
         {
-          return std::count_if(q_values.begin(), q_values.end(), [level](double q) { return q >= 0.0 && q <= level; });
-        };
-        if (tested > 0)
-        {
+          const std::vector<double> q_values = peff->getLocusQValues();
+          const std::vector<ProSEPEFF::VariantCounts> counts = peff->countPSMs(runs, 0.01);
+          const auto supported = [&](const double level) // (with a PSM left after the rescoring and the FDR filters)
+          {
+            Size n = 0;
+            for (Size k = 0; k < loci.size(); ++k)
+            {
+              n += q_values[k] >= 0.0 && q_values[k] <= level
+                   && std::any_of(loci[k].variants.begin(), loci[k].variants.end(), [&](const Size v) { return counts[v].psms > 0; });
+            }
+            return n;
+          };
           OPENMS_LOG_INFO << "[ProSE] Variant FDR: " << supported(0.05) << " of " << tested << " tested variants (mass shifts of a "
                           << "peptide) are supported at 5 % FDR, " << supported(0.01) << " at 1 %"
                           << (out_variant_status.empty() ? " (see -out_variant_status)." : ".") << endl;
@@ -2234,17 +2249,11 @@ class ProSE :
       }
       if (!out_variant_status.empty())
       {
-        const std::shared_ptr<const ProSEPEFF> peff = sse.getVariantWindows();
         if (peff == nullptr)
         {
           OPENMS_LOG_WARN << "-out_variant_status: no sequence variants were read (the database has no PEFF variant "
                           << "annotations, or none for -Search:database:peff_targets, or -Search:database:peff_variants is "
                           << "'none'); the table has no rows." << endl;
-        }
-        std::vector<const PeptideIdentificationList*> runs;
-        for (const ProSEAlgorithm::SearchResult& result : mfres.per_file)
-        {
-          if (result.exit_code == ProSEAlgorithm::ExitCodes::EXECUTION_OK) { runs.push_back(&result.peptide_ids); }
         }
         static const ProSEPEFF no_variants; // (a table without rows)
         try

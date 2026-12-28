@@ -27,13 +27,16 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace OpenMS
@@ -352,14 +355,14 @@ namespace OpenMS
       search_digestion.setSpecificity(settings.full_specificity ? EnzymaticDigestion::SPEC_FULL : EnzymaticDigestion::SPEC_SEMI);
       search_digestion.setMissedCleavages(settings.missed_cleavages);
     }
+    const auto in_range = [&](const Size length)
+    {
+      return length >= settings.peptide_min_length && (settings.peptide_max_length == 0 || length <= settings.peptide_max_length);
+    };
     // Whether @p accept is true for a peptide [first, last) of @p sequence (from @p shift on in its protein) that the search
     // indexes: specificity, missed cleavages, length range, residues of known mass. (Not for a non-specific digestion.)
     const auto anyPeptide = [&](const std::string& sequence, const Size shift, const auto& accept)
     {
-      const auto in_range = [&](const Size length)
-      {
-        return length >= settings.peptide_min_length && (settings.peptide_max_length == 0 || length <= settings.peptide_max_length);
-      };
       std::vector<std::pair<Size, Size>> spans; // (start, length)
       search_digestion.digestUnmodified(sequence, spans, 1, 0);
       return std::any_of(spans.begin(), spans.end(), [&](const std::pair<Size, Size>& span)
@@ -373,7 +376,8 @@ namespace OpenMS
     };
     // Whether a searched peptide of the window (@p sequence) is changed by the variant: it holds the variant residue, or it
     // is none of the protein (whose cleavage sites are @p sites) because of its ends. (Whether another protein has the same
-    // peptide shows when the hits are mapped: such a hit is none of the variant, mapToParents().)
+    // peptide matters when the hits are mapped: such a hit is none of the variant, mapToParents(). For one that has it with I and
+    // L exchanged, see excludedPeptides().)
     const auto hasOwnPeptide = [&](const std::string& sequence, const Window& window, const std::string& protein, const bool stop)
     {
       // non-specific: the protein has every peptide that ends before a stop codon
@@ -658,6 +662,7 @@ namespace OpenMS
       }
     }
     const Size n_variant_windows = windows.size();
+    Size untested = 0; // loci
     if (settings.nulls > 0)
     {
       nulls_ = settings.nulls;
@@ -665,7 +670,6 @@ namespace OpenMS
       scores_->best.assign(loci_.size(), {NO_MATCH, NO_MATCH});
       Math::RandomShuffler shuffler(42); // (fixed: the same nulls in every search of a database)
       std::vector<Size> reference_sites, mutated_sites;
-      Size untested = 0;
       for (Segment& segment : annotated_segments)
       {
         untested += std::erase_if(segment.loci, [this](const Size locus) { return !loci_[locus].testable; });
@@ -816,6 +820,86 @@ namespace OpenMS
           else { ++untested; } // (the segment has peptides only in the protein it was looked up in)
         }
       }
+    }
+    // A peptide of a window that a protein has with I and L exchanged matches every spectrum as well as that of the protein. It is
+    // not searched (excludedPeptides()), so that the hits are those of the protein. (With the same sequence, a hit has an evidence
+    // of the protein. Not for a non-specific digestion.)
+    if (!windows.empty() && settings.segment_decoys && settings.enzyme != EnzymaticDigestion::UnspecificCleavage)
+    {
+      const auto eachPeptide = [&](const std::string& sequence, const Size shift, const auto& use) // use(first, last)
+      {
+        anyPeptide(sequence, shift, [&](const Size first, const Size last)
+        {
+          if (in_range(last - first)) { use(first, last); }
+          if (settings.clip_nterm_methionine && shift + first == 0 && sequence[0] == 'M' && last > 1 && in_range(last - 1))
+          {
+            use(Size(1), last);
+          }
+          return false;
+        });
+      };
+      const auto part = [](const std::string& sequence, const Size first, const Size last)
+      { return std::string_view(sequence).substr(first, last - first); };
+      std::vector<std::tuple<std::size_t, UInt32, UInt32, UInt32>> of_windows; // (hash with L for I, window, first, last)
+      std::unordered_map<std::string, Size> window_index;
+      for (Size w = 0; w < windows.size(); ++w)
+      {
+        if (w < n_variant_windows) { window_index.emplace(windows[w].identifier, w); }
+        const Window& window = windows_.at(windows[w].identifier);
+        const std::string residues = withoutI(windows[w].sequence);
+        eachPeptide(windows[w].sequence, window.shift, [&](const Size first, const Size last)
+        {
+          if (first >= window.region.second || window.region.first >= last) { return; }
+          of_windows.emplace_back(std::hash<std::string_view>{}(part(residues, first, last)), static_cast<UInt32>(w),
+                                  static_cast<UInt32>(first), static_cast<UInt32>(last));
+        });
+      }
+      std::sort(of_windows.begin(), of_windows.end());
+      std::set<std::string, std::less<>> of_proteins; // the peptides that a protein has with the same sequence
+      for (const FASTAFile::FASTAEntry& entry : db)
+      {
+        const std::string residues = withoutI(entry.sequence);
+        eachPeptide(entry.sequence, 0, [&](const Size first, const Size last)
+        {
+          const std::size_t hash = std::hash<std::string_view>{}(part(residues, first, last));
+          for (auto it = std::lower_bound(of_windows.begin(), of_windows.end(), std::make_tuple(hash, UInt32(0), UInt32(0), UInt32(0)));
+               it != of_windows.end() && std::get<0>(*it) == hash; ++it)
+          {
+            const auto [same_hash, w, begin, end] = *it;
+            const std::string_view peptide = part(windows[w].sequence, begin, end);
+            if (peptide == part(entry.sequence, first, last)) { of_proteins.emplace(peptide); }
+            else if (withoutI(std::string(peptide)) == part(residues, first, last)) { excluded_peptides_->emplace(peptide); }
+          }
+        });
+      }
+      for (const std::string& peptide : of_proteins) { excluded_peptides_->erase(peptide); }
+      // A locus is not tested if proteins have every peptide that could count for it (as for Locus::testable above)
+      for (Locus& locus : loci_)
+      {
+        if (!locus.testable) { continue; }
+        const bool only_at_end = std::fabs(locus.shift) < NEARLY_REFERENCE;
+        bool own = false;
+        for (const Size v : locus.variants)
+        {
+          const FASTAFile::FASTAEntry& entry = windows[window_index.at(status_[v].window)];
+          const Window& window = windows_.at(entry.identifier);
+          eachPeptide(entry.sequence, window.shift, [&](const Size first, const Size last)
+          {
+            const std::string_view peptide = part(entry.sequence, first, last);
+            own = own || (first <= window.position && (only_at_end ? window.position + 1 == last : window.position < last)
+                          && !of_proteins.contains(peptide) && !excluded_peptides_->contains(peptide));
+          });
+        }
+        if (!own)
+        {
+          untested += locus.nulls > 0; // (otherwise counted above)
+          locus.testable = false;
+          locus.nulls = 0;
+        }
+      }
+    }
+    if (settings.nulls > 0)
+    {
       OPENMS_LOG_INFO << "[ProSE] database:peff_nulls: " << loci_.size() - untested << " mass shifts of peptides with sequence "
                       << "variants are tested against " << settings.nulls << " other substitutions each ("
                       << windows.size() - n_variant_windows << " windows)." << std::endl;

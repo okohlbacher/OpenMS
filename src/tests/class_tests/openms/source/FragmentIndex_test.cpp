@@ -492,7 +492,7 @@ START_SECTION([EXTRA] build() skips peptides containing stop codons or other sym
 }
 END_SECTION
 
-START_SECTION(void setPeptideRegions(std::shared_ptr<const PeptideRegions> regions))
+START_SECTION(void setPeptideRegions(std::shared_ptr<const PeptideRegions> regions, std::shared_ptr<const ExcludedPeptides> excluded))
 {
   // Tryptic segments of "w": ACDEFGR | HILMNPQK | STVWYGHIK | LMNPQR (0-6, 7-14, 15-23, 24-29)
   const std::vector<FASTAFile::FASTAEntry> entries{
@@ -547,6 +547,13 @@ START_SECTION(void setPeptideRegions(std::shared_ptr<const PeptideRegions> regio
   (*regions)["w"] = {40, 50};
   fi.build(entries);
   TEST_STRING_EQUAL(indexed(fi, "w"), "")
+
+  // excluded peptides: only for the entry with a region
+  (*regions)["w"] = {16, 17};
+  fi.setPeptideRegions(regions, std::make_shared<FragmentIndex::ExcludedPeptides>(FragmentIndex::ExcludedPeptides{"STVWYGHIK", "LMNPQR"}));
+  fi.build(entries);
+  TEST_STRING_EQUAL(indexed(fi, "p"), "ACDEFGR,ACDEFGRHILMNPQK,HILMNPQK,HILMNPQKSTVWYGHIK,LMNPQR,STVWYGHIK,STVWYGHIKLMNPQR")
+  TEST_STRING_EQUAL(indexed(fi, "w"), "HILMNPQKSTVWYGHIK,STVWYGHIKLMNPQR")
 
   // no regions: as before
   fi.setPeptideRegions(nullptr);
