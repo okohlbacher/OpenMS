@@ -333,6 +333,15 @@ namespace OpenMS
      */
     void setModificationExclusions(std::shared_ptr<const ModificationExclusions> exclusions);
 
+    /** @brief Looks up the exclusions of setModificationExclusions() for the entries of @p fasta_entries.
+     *
+     * build() does it for its database. An index of a part of a database whose peptides are rebuilt from the whole one, with
+     * the entry numbers there (ChunkMerger), needs those of the whole one after build().
+     *
+     * @param[in] fasta_entries The entries, in the order of the protein numbers of the peptides
+     */
+    void resolveModificationExclusions(const std::vector<FASTAFile::FASTAEntry>& fasta_entries);
+
     /// The exclusions of setModificationExclusions() (nullptr if none were set)
     const std::shared_ptr<const ModificationExclusions>& getModificationExclusions() const noexcept { return modification_exclusions_; }
 
@@ -905,9 +914,6 @@ protected:
 
     /// Whether entry @p protein_idx has a modification exclusion in [start, start + length)
     bool spanHasExclusion_(UInt32 protein_idx, size_t start, size_t length) const;
-
-    /// Resolves the exclusions of setModificationExclusions() for @p fasta_entries (build())
-    void resolveModificationExclusions_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries);
 
     /// Enumerate distinct Σ values achievable by any subset of configured
     /// variable mods with popcount ≤ max_variable_mods_per_peptide_.

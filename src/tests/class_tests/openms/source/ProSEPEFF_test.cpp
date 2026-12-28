@@ -515,16 +515,22 @@ START_SECTION(([EXTRA] ProSEAlgorithm with Deamidated (Q): the variant E28Q, dea
   p.setValue("peptide:max_size", 30);
   p.setValue("peptide:missed_cleavages", 1);
   p.setValue("database:peff_variants", "simple");
-  algo.setParameters(p);
-  vector<ProteinIdentification> protein_ids;
-  PeptideIdentificationList peptide_ids;
-  TEST_EQUAL(algo.search(spectra, fasta_db, protein_ids, peptide_ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
-  ABORT_IF(peptide_ids.size() != 1 || peptide_ids[0].getHits().empty())
-  // the reference is the best hit; no hit is the variant with the deamidated variant residue
-  TEST_STRING_EQUAL(peptide_ids[0].getHits()[0].getSequence().toString(), "EGFVRTHQPSANLDIK")
-  for (const PeptideHit& hit : peptide_ids[0].getHits())
+  // also with the database in chunks (the protein, its variant and their decoys one by one; all in one)
+  for (const int chunk_size : {0, 1, 1000000})
   {
-    TEST_EQUAL(hit.getSequence().toString().rfind("Q(Deamidated)GFVR", 0) == 0, false)
+    p.setValue("database:chunk_size", chunk_size);
+    algo.setParameters(p);
+    vector<ProteinIdentification> protein_ids;
+    PeptideIdentificationList peptide_ids;
+    PeakMap copy = spectra;
+    TEST_EQUAL(algo.search(copy, fasta_db, protein_ids, peptide_ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
+    ABORT_IF(peptide_ids.size() != 1 || peptide_ids[0].getHits().empty())
+    // the reference is the best hit; no hit is the variant with the deamidated variant residue
+    TEST_STRING_EQUAL(peptide_ids[0].getHits()[0].getSequence().toString(), "EGFVRTHQPSANLDIK")
+    for (const PeptideHit& hit : peptide_ids[0].getHits())
+    {
+      TEST_EQUAL(hit.getSequence().toString().rfind("Q(Deamidated)GFVR", 0) == 0, false)
+    }
   }
 }
 END_SECTION

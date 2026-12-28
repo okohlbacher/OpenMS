@@ -2432,6 +2432,7 @@ namespace OpenMS
         StopWatch sw_chunk; sw_chunk.start();
         if (routed) chunk_fi.buildBin(full_db, bins, part);
         else chunk_fi.build(chunk_db);
+        if (!chunk_fi.isPeptideMassMode()) { chunk_fi.resolveModificationExclusions(full_db); } // (ChunkMerger)
         sw_chunk.stop();
         mfres.shared.seconds_index_build += sw_chunk.getClockTime();
         mfres.shared.indexed_peptides += chunk_fi.getPeptides().size();

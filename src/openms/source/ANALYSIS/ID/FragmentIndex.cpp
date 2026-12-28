@@ -1024,7 +1024,7 @@ namespace OpenMS
     modification_exclusions_ = std::move(exclusions);
   }
 
-  void FragmentIndex::resolveModificationExclusions_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries)
+  void FragmentIndex::resolveModificationExclusions(const std::vector<FASTAFile::FASTAEntry>& fasta_entries)
   {
     excluded_offsets_.clear();
     excluded_.clear();
@@ -2953,7 +2953,7 @@ namespace OpenMS
         protein_lengths_.push_back(static_cast<uint32_t>(e.sequence.size()));
       }
 
-      resolveModificationExclusions_(fasta_entries); // (setModificationExclusions(); used by generatePeptides())
+      resolveModificationExclusions(fasta_entries); // (setModificationExclusions(); used by generatePeptides())
       if (bins)
       {
         static_assert(std::is_trivially_copyable_v<Peptide>);

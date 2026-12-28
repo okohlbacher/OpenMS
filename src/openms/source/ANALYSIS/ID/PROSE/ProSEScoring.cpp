@@ -1745,6 +1745,7 @@ namespace OpenMS
       }
       setPeptideRegions_(chunk_fi, peff_);
       chunk_fi.build(chunk_db);
+      if (!chunk_fi.isPeptideMassMode()) { chunk_fi.resolveModificationExclusions(full_db); } // (ChunkMerger)
 
       // Score all spectra against this chunk's index.
       scoreSpectraAgainstIndex_(spectra, chunk_fi, chunk_db, generators,
