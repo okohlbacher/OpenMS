@@ -16,6 +16,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -44,7 +45,9 @@ namespace OpenMS
    * protein (decoy protein), at the protein positions, and the windows leave the protein hits. A hit whose sequence occurs
    * in a window but in no other entry gets the meta value variantMetaValue() with the variants (e.g. "sp:P04637:R175H";
    * for a decoy, those of the decoy windows, e.g. "DECOY_sp:P04637:R175H"), so that the variant hits can be told apart
-   * from the others among the decoys as well (e.g. for a target-decoy competition of their own).
+   * from the others among the decoys as well (e.g. for a target-decoy competition of their own). With windows, no hit of the
+   * search is mapped to a protein with an ambiguous residue (B, J, X, Z) in the place of one of the peptide's: a protein
+   * with an X at the position of a variant would take its hits.
    *
    * How the windows are cut (see addVariantWindows()):
    * - The window reaches at least peptide:max_size + 1 residues beyond the residues the variant can change (in the
@@ -65,8 +68,51 @@ namespace OpenMS
    *
    * Not searched: a variant to the residue it replaces, to a letter without a residue of known mass (X, B, Z, ...), a stop
    * codon at the first residue, a position outside the protein, \\VariantComplex (insertions, deletions) and
-   * combinations of variants. getVariantStatus() records every annotated variant with whether it is searched and why
-   * not; storeVariantStatus() writes it with the PSMs of each variant.
+   * combinations of variants; and the variants that no spectrum can tell from the reference: I and L exchanged, a variant
+   * that a modification of the reference residue imitates exactly (N -> D and Q -> E: deamidation, always; others if the
+   * modification is searched), and one without a peptide of its own in the length range of the search.
+   * getVariantStatus() records every annotated variant with whether it is searched and why not; storeVariantStatus()
+   * writes it with the PSMs of each variant.
+   *
+   * <b>The FDR of the variants</b> (Settings::nulls, database:peff_nulls). Few variant PSMs among many PSMs of the
+   * proteins: the FDR of all PSMs says nothing about them, a decoy-based FDR of their own has too few decoys, and most
+   * false variant PSMs are modified peptides of the same protein region, which reversed decoys do not imitate. Instead,
+   * every variant competes with substitutions of the same peptide that nobody annotated, its @em nulls:
+   * - A @em locus is what is tested: a cleavage segment of the protein (I = L) with a mass shift. Annotated variants of
+   *   one segment with the same mass shift (e.g. G12D and G13D) are one locus, as are those of proteins that share it.
+   * - Each locus gets Settings::nulls nulls of its own: substitutions in the same segment, each with another mass shift
+   *   (a locus with n variants: up to n substitutions of one mass shift per null), as near to its variants as possible (a
+   *   variant at the first residues of a peptide leaves nearly all y ions of the reference peptide as they are, one in the
+   *   middle half of them), those at the same distance drawn with a fixed seed. Not drawn: the mass shift of any variant
+   *   annotated for the segment, or of a searched modification of the residue; what changes the cleavage sites (in the
+   *   first protein with the segment); deamidation; the exchange of I and L, or K and Q; a residue that no searched
+   *   peptide holds.
+   * - A variant that adds a cleavage site (e.g. Q61K) cuts its segment, and chance matches of its short peptides are more
+   *   frequent and score higher than those of the whole segment. Its nulls add a site as well (K or R elsewhere in the
+   *   segment), one per position and residue. Segments of up to 15 residues without enough of them get the other nulls.
+   * - The nulls are searched with the variants, as windows with decoys of their own, in every protein of the locus with
+   *   other neighbouring segments. mapToParents() removes their hits (and those of their decoys) before rescoring, FDR,
+   *   protein inference and output. They have competed for the spectra, though: a spectrum whose reported hits are all
+   *   nulls has no PSM, and they count as candidates in the features delta_score, hyperscore_zscore and
+   *   ln_num_candidates of the other hits.
+   * - The score of a locus is the best one over all searched runs among the best hits of the spectra with the variant
+   *   residue in the peptide; likewise that of its nulls. The locus wins if it beats all its nulls. The score of a hit is
+   *   its matched prefix and suffix ions over the square root of its length (the search engine score, which grows with
+   *   the length, without these annotations: annotate:PSM). Not counted: a hit of which some variable modifications make up
+   *   for the mass shift (S -> A or Y -> F with an oxidized M, also if two are): it has the composition of the reference
+   *   peptide with the others. Nor one that has nearly (0.05 Da) that composition, unless the peptide ends at the variant
+   *   residue: Q -> K (without a cut at the K), or L -> P and D -> V with an oxidized M. (They remain PSMs of the variant.)
+   * - Sorted by the higher of the two scores, the FDR of the first loci is estimated as (1 + losing loci) / (nulls * winning
+   *   loci) (Emery et al., RECOMB 2020, max method). getLocusQValues() has the q-values.
+   * The q-value is that of the locus: which of its variants it is, only the fragment ions between them tell
+   * (storeVariantStatus()). It needs nulls that are as likely matched by chance as the annotated variants. A variant that
+   * something common imitates is matched more often, and its q-value is too small:
+   * - a modification of the reference residue with its mass shift (storeVariantStatus() lists them), or one of another
+   *   residue or of a peptide terminus (not listed);
+   * - the loss of NH3 at an N-terminal Q or C, which L -> P in such a peptide resembles, one 13C peak on (listed). With
+   *   Gln->pyro-Glu (N-term Q) and Ammonia-loss (N-term C) as variable modifications of the search, the reference peptide
+   *   competes for these spectra, which removes most of these matches;
+   * - a 13C precursor peak of the reference peptide: D -> N and E -> Q resemble the first, P -> T the third and fourth.
    */
   class OPENMS_DLLAPI ProSEPEFF
   {
@@ -88,6 +134,17 @@ namespace OpenMS
       /// The variable modifications of the search: one that turns the variant residue into the reference residue is
       /// not applied at the variant residue of the window (modificationExclusions()), the others are
       StringList variable_modifications;
+      /// peptide:min_size and peptide:missed_cleavages: a variant none of whose peptides is in the length range is not
+      /// searched (reason "no_distinguishing_peptide"; not checked for a non-specific digestion). 0: not checked
+      Size peptide_min_length = 0;
+      Size missed_cleavages = 2;
+      /// Whether both ends of a peptide are cleavage sites (false: one of them, or none without segment_decoys)
+      bool full_specificity = true;
+      /// The proteins and variants to search (database:peff_targets), e.g. "P01116", "P01116:G12D"; empty: all. A protein
+      /// is given by its identifier or a part of it between '|' or ':' (e.g. P01116 for sp|P01116|RASK_HUMAN), a variant
+      /// with or without the residue it replaces ("12D"; a wrong one is no variant of the protein).
+      StringList targets;
+      Size nulls = 0; ///< null substitutions per locus for the FDR of the variants (database:peff_nulls), 0: none
     };
 
     /// A window (target or decoy) of the database
@@ -99,6 +156,22 @@ namespace OpenMS
       std::pair<Size, Size> region;  ///< [first, second): the window positions a peptide must overlap
       std::string variant;           ///< the variant, e.g. "R175H" (residue, 1-based protein position, variant residue)
       bool decoy = false;            ///< whether the window is the decoy of a window
+      Size position = 0;             ///< window position of the variant residue (of the target window)
+      double mass_shift = 0.0;       ///< the mass difference of the variant, with the fixed modifications (0: a stop codon)
+      Int locus = -1;                ///< index of its locus (getLoci()), -1: none
+      bool null = false;             ///< whether the variant is a null of its locus (or the decoy of one)
+    };
+
+    /// What the FDR of the variants tests: a mass shift of a cleavage segment (see class description)
+    struct Locus
+    {
+      std::string segment;           ///< the cleavage segment of the protein, without the variant
+      double shift = 0.0;            ///< the mass difference of the variants to it, with the fixed modifications
+      std::vector<Size> variants;    ///< its variants (indices in getVariantStatus())
+      Size nulls = 0;                ///< its nulls (0: not tested, the segment has not enough of them, or no searched
+                                     ///< peptide of the protein holds it)
+      bool testable = false;         ///< with Settings::nulls: whether a searched peptide can count for its score (see class
+                                     ///< description): one that holds the variant residue, or for K -> Q and Q -> K ends there
     };
 
     /// The kind of an annotated variant
@@ -118,11 +191,18 @@ namespace OpenMS
       std::string variant;        ///< e.g. `R175H`, `Q13*`, `120-122|AG` (complex: start-end|replacement)
       VariantKind kind = VariantKind::SIMPLE;
       bool searched = false;      ///< whether a window holds it
-      /// why it is not searched (empty if searched): out_of_range, unknown_residue, same_as_reference,
+      /// why it is not searched (empty if searched): out_of_range, unknown_residue (it or the reference residue has no
+      /// known mass, e.g. X), same_as_reference,
       /// stop_at_first_residue, complex_not_supported, equivalent_to_reference (a fixed modification turns the variant
-      /// residue into the reference residue)
+      /// residue into the reference residue), isobaric_to_reference (I and L), equivalent_to_modified_reference (a
+      /// modification of the reference residue gives the variant residue), no_distinguishing_peptide
       std::string reason;
       std::string window;         ///< identifier of its window (if searched)
+      Int locus = -1;             ///< index of its locus (getLoci()); -1: none (not searched, a stop codon, or no segments)
+      Size segment_position = 0;  ///< position of the variant residue in the segment of the locus
+      double shift = 0.0;         ///< the mass difference to the reference residue, with the fixed modifications (substitutions)
+      double modification_shift = 0.0; ///< the same to the unmodified reference residue: the mass of a modification of it
+                                       ///< that looks like the variant
     };
 
     /// The PSMs of an annotated variant in the hits of one or more runs (see countPSMs())
@@ -135,6 +215,12 @@ namespace OpenMS
       Size reference_passing_psms = 0; ///< target PSMs without a variant, at q <= the threshold, whose evidence on the
                                        ///< protein covers the variant position with the reference residue there (the
                                        ///< reference sequence is observed)
+      bool annotated = false;          ///< whether one of the passing PSMs has fragment annotations (annotate:PSM), without
+                                       ///< which the next two say nothing
+      Size flanking_ions = 0;          ///< of the two bonds next to the variant residue, those with a matched fragment ion in
+                                       ///< one passing PSM (the best of them; 1 at most at a peptide terminus)
+      std::vector<Size> not_separated; ///< the other variants of its locus (indices in getVariantStatus()) that no matched
+                                       ///< fragment ion of a passing PSM tells apart from it (I and L at one position: never)
     };
 
     /// Name of the meta value of the hits of variant peptides
@@ -174,11 +260,13 @@ namespace OpenMS
      * The variants are read from the descriptions of the entries (PEFFFile::parseFASTAEntry()); entries without
      * \\VariantSimple are skipped quickly. A window is named by its protein, windowSeparator() and the variant (e.g.
      * "sp:P04637_VAR_R175H", with a number appended if that identifier exists already). Repeated variants of an entry
-     * (same position and residue) give one window.
+     * (same position and residue) give one window. The windows of the nulls (Settings::nulls) follow after them. The
+     * variants that Settings::targets does not name are neither searched nor recorded.
      *
      * @param[in,out] db The target entries (no decoys): the windows are appended
      * @param[in] settings The settings of the search
-     * @return The number of windows added
+     * @return The number of windows of variants added (without those of the nulls)
+     * @exception Exception::InvalidParameter with Settings::nulls but without cleavage segments (Settings::segment_decoys)
      */
     Size addVariantWindows(std::vector<FASTAFile::FASTAEntry>& db, const Settings& settings);
 
@@ -190,6 +278,9 @@ namespace OpenMS
 
     /// Number of windows (targets and decoys)
     Size size() const { return windows_.size(); }
+
+    /// Number of windows of targets (@p decoys false) or of decoys
+    Size size(bool decoys) const;
 
     /// Whether there are no windows
     bool empty() const { return windows_.empty(); }
@@ -214,10 +305,34 @@ namespace OpenMS
      * For every evidence of a window: dropped if the peptide does not overlap the window's region (a peptide of the
      * protein, which has its own evidence) or carries an excluded modification (modificationExclusions()) at the variant
      * residue (the reference peptide then, e.g. found there by PeptideIndexing), otherwise moved to the protein (decoy protein) at the protein position (with
-     * the residues before and after it in the window). Repeated evidences are merged. 'protein_references' is updated as
-     * PeptideIndexing sets it. The protein hits of windows are replaced by hits of their proteins (if not present).
+     * the residues before and after it in the window). Repeated evidences are merged. 'protein_references' and
+     * 'target_decoy' are updated as PeptideIndexing sets them. The protein hits of windows are replaced by hits of their proteins (if not present).
+     *
+     * With nulls, the scores of the loci are updated with the best hit of every spectrum (so the hits must have the search
+     * engine scores, best first), then the hits that only windows of nulls hold are removed, and identifications
+     * left without a hit. Called for every run of a search: the scores are the best over the runs.
      */
     void mapToParents(std::vector<ProteinIdentification>& protein_ids, PeptideIdentificationList& peptide_ids) const;
+
+    /// The loci of the searched variants (without stop codons), see class description
+    const std::vector<Locus>& getLoci() const { return loci_; }
+
+    /// The q-value of every locus (getLoci()) from the runs that mapToParents() has seen: that of a winning locus, 1 for a
+    /// losing one, -1 for one that is not tested or without a hit that counts (neither of its variants nor of its nulls)
+    std::vector<double> getLocusQValues() const;
+
+    /**
+     * @brief The q-values of loci that compete with @p nulls nulls each.
+     *
+     * A locus wins if its score is higher than the best one of its nulls (a tie loses). In the order of the higher of both
+     * scores (losing loci first among equal ones), the estimate at a locus is (1 + losing) / (nulls * winning) of the loci
+     * up to it; its q-value is the smallest estimate at it or after it.
+     *
+     * @param[in] scores Per locus, its score and the best score of its nulls (-infinity: no match)
+     * @param[in] nulls The nulls per locus
+     * @return Per locus the q-value (at most 1), 1 if it loses, -1 without any match
+     */
+    static std::vector<double> competitionQValues(const std::vector<std::pair<double, double>>& scores, Size nulls);
 
     /// Every annotated variant that addVariantWindows() read, in database order, with whether it is searched
     const std::vector<VariantStatus>& getVariantStatus() const { return status_; }
@@ -240,7 +355,17 @@ namespace OpenMS
      * @brief Writes getVariantStatus() with countPSMs() as a tab-separated table.
      *
      * Columns: protein, position, variant, kind, status (searched / not_searched), reason, window, psms,
-     * psms_q (passing @p q_threshold), runs_q, best_q (empty without), reference_psms_q.
+     * psms_q (passing @p q_threshold), runs_q, best_q (empty without), reference_psms_q; then
+     * - locus: the segment and the mass shift that are tested, e.g. "LVVVGAGGVGK+58.0055"
+     * - variant_fdr: "tested", or why not: "off" (no nulls), "too_few_nulls" (Locus::nulls), "not_testable"
+     *   (Locus::testable), "stop_gain" (empty: not searched)
+     * - variant_q: the q-value of the locus over all runs, also for a variant without PSMs (that of the others of its locus);
+     *   empty: not tested, or no hit that counts for its score or that of its nulls (see class description)
+     * - flanking_ions: VariantCounts::flanking_ions (empty: no passing PSM with fragment annotations)
+     * - not_separated_from: the variants of VariantCounts::not_separated, comma-separated
+     * - similar_modifications: the UniMod modifications of the reference residue with the mass shift of the variant (within
+     *   0.02 Da), comma-separated: a peptide of the reference with one of them looks (nearly) like the variant. For L -> P in
+     *   a segment that starts with Q or C also the loss of NH3 there
      *
      * @exception Exception::UnableToCreateFile if @p filename cannot be written
      */
@@ -256,5 +381,12 @@ namespace OpenMS
     std::vector<VariantStatus> status_;
     /// modificationExclusions()
     std::shared_ptr<FragmentIndex::ModificationExclusions> exclusions_ = std::make_shared<FragmentIndex::ModificationExclusions>();
+    std::string decoy_prefix_;                    ///< of the last addDecoys()
+    std::set<std::string> fixed_modifications_;   ///< Settings::fixed_modifications, by ResidueModification::getFullId()
+    std::vector<Locus> loci_; ///< getLoci()
+    Size nulls_ = 0;          ///< Settings::nulls
+    /// Per locus, the best score of its variants and of its nulls over the runs (shared by copies, as the windows are)
+    struct Scores;
+    std::shared_ptr<Scores> scores_;
   };
 } // namespace OpenMS

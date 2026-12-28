@@ -6685,7 +6685,8 @@ add_test("TOPP_ProSE_1_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_1_out.tmp.idXML
 set_tests_properties("TOPP_ProSE_1_out" PROPERTIES DEPENDS
 "TOPP_ProSE_1")
 # PEFF sequence variants (database:peff_variants): the status of every annotated variant (-out_variant_status), with a
-# substitution in an identified peptide (its reference observed), a stop codon, and variants that are not searched
+# substitution in an identified peptide (its reference observed), a stop codon, one without a peptide of its own (after a
+# cleavage site), and variants that are not searched
 add_test("TOPP_ProSE_peff_variants" ${TOPP_BIN_PATH}/ProSE -test ${_prose_library_defaults} -Search:rescore false
   -ini ${DATA_DIR_TOPP}/ProSE_1.ini -in ${DATA_DIR_TOPP}/SimpleSearchEngine_1.mzML
   -database ${DATA_DIR_TOPP}/ProSE_peff_variants.peff -Search:database:peff_variants simple
@@ -6693,6 +6694,83 @@ add_test("TOPP_ProSE_peff_variants" ${TOPP_BIN_PATH}/ProSE -test ${_prose_librar
 add_test("TOPP_ProSE_peff_variants_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variants_status.tmp.tsv
   -in2 ${DATA_DIR_TOPP}/ProSE_peff_variants_status.tsv)
 set_tests_properties("TOPP_ProSE_peff_variants_status" PROPERTIES DEPENDS "TOPP_ProSE_peff_variants")
+# FDR of the variants (database:peff_nulls): 8 proteins with a residue changed in the database and the one of the sample
+# annotated (supported, variant_q 1 / (20 * 8)), 15 with one or two that are not in the sample, and one with X at the position
+# of a variant of another
+set(_prose_peff_fdr ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
+  -database ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr.peff -Search:database:peff_variants simple -Search:database:peff_nulls 20)
+set(_prose_peff_spectra ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML)
+set(_command ${_prose_peff_fdr} -Search:rescore false -in ${_prose_peff_spectra}
+  -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.idXML -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.tsv)
+add_test(NAME "TOPP_ProSE_peff_variant_fdr" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
+  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 8 of 24 tested .* 8 at 1 %" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+# (-absdiff: best_q depends on the number of target PSMs, see Test 6)
+add_test("TOPP_ProSE_peff_variant_fdr_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.tsv
+  -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr_status.tsv -absdiff 0.002)
+# only the variants of -Search:database:peff_targets (a protein, a variant), and a warning for one that is not annotated
+set(_command ${_prose_peff_fdr} -Search:rescore false -in ${_prose_peff_spectra}
+  -Search:database:peff_targets P15336 Q8N8F7:58G Q99999
+  -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.idXML -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.tsv)
+add_test(NAME "TOPP_ProSE_peff_variant_targets" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
+  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 2 of 2 tested .* 0 at 1 %.*no variant annotated in the database for Q99999"
+  -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_ProSE_peff_variant_targets_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.tsv
+  -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_targets_status.tsv -absdiff 0.002)
+set_tests_properties("TOPP_ProSE_peff_variant_targets_status" PROPERTIES DEPENDS "TOPP_ProSE_peff_variant_targets")
+# the database in chunks: the same hits and variants as without, also of E -> Q (E37Q of Q8IYH5) with the deamidation of Q, which
+# would make it the reference; no null in the output (below) or among the proteins of the report
+foreach(_chunk_size 0 500)
+  set(_out ${TESTS_TEMP_DIR}/ProSE_peff_variant_chunks_${_chunk_size}.tmp)
+  add_test("TOPP_ProSE_peff_variant_chunks_${_chunk_size}" ${_prose_peff_fdr} -Search:rescore false -Search:database:chunk_size ${_chunk_size}
+    -Search:modifications:variable "Deamidated (Q)" -Search:report:top_hits 3 -in ${_prose_peff_spectra}
+    -out_idxml ${_out}.idXML -out_pin ${_out}_pin.tsv -out_variant_status ${_out}.tsv -summary_out ${_out}.yaml)
+endforeach()
+foreach(_table .tsv _pin.tsv)
+  add_test("TOPP_ProSE_peff_variant_chunks${_table}" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_chunks_500.tmp${_table}
+    -in2 ${TESTS_TEMP_DIR}/ProSE_peff_variant_chunks_0.tmp${_table})
+  set_tests_properties("TOPP_ProSE_peff_variant_chunks${_table}" PROPERTIES DEPENDS "TOPP_ProSE_peff_variant_chunks_0;TOPP_ProSE_peff_variant_chunks_500")
+endforeach()
+# without database:peff_variants: warnings that the other options have no effect
+set(_command ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini -Search:rescore false -in ${_prose_peff_spectra}
+  -database ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr.peff -Search:database:peff_nulls 20
+  -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_off.tmp.idXML -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_off.tmp.tsv)
+add_test(NAME "TOPP_ProSE_peff_variant_off" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
+  "-DEXPECTED_OUTPUT_REGEX=have no effect without.*no sequence variants were read" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+# rescoring, two inputs and pooled PSM FDR: no null (or window) in any output, also not at the lower ranks (which only the PIN
+# files have; no spectrum has a null as its best hit), nor among the proteins of the report
+add_test("TOPP_ProSE_peff_variant_fdr_pooled_input" ${CMAKE_COMMAND} -E copy ${_prose_peff_spectra} ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_2.tmp.mzML)
+add_test("TOPP_ProSE_peff_variant_fdr_pooled" ${_prose_peff_fdr} -Search:rescore true -Search:FDR:PSM_scope pooled
+  -Search:report:top_hits 5 -summary_out ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled.tmp.yaml
+  -in ${_prose_peff_spectra} ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_2.tmp.mzML
+  -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_1.tmp.idXML ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_2.tmp.idXML
+  -out_pin ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_1.tmp.tsv ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_2.tmp.tsv
+  -out_merged ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled.tmp.idXML
+  -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_status.tmp.tsv)
+set_tests_properties("TOPP_ProSE_peff_variant_fdr_status" PROPERTIES DEPENDS "TOPP_ProSE_peff_variant_fdr")
+set_tests_properties("TOPP_ProSE_peff_variant_fdr_pooled" PROPERTIES DEPENDS "TOPP_ProSE_peff_variant_fdr_pooled_input")
+add_test("TOPP_ProSE_peff_variant_fdr_pooled_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr_pooled_status.tmp.tsv
+  -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr_pooled_status.tsv -absdiff 0.002)
+set_tests_properties("TOPP_ProSE_peff_variant_fdr_pooled_status" PROPERTIES DEPENDS "TOPP_ProSE_peff_variant_fdr_pooled")
+foreach(_run ProSE_peff_variant_fdr_pooled ProSE_peff_variant_chunks_500)
+  add_test("TOPP_${_run}_summary" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/${_run}.tmp.yaml
+    "-DEXPECTED=db_target_proteins: 50;db_decoy_proteins: 50" -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
+  set_tests_properties("TOPP_${_run}_summary" PROPERTIES DEPENDS "TOPP_${_run}")
+endforeach()
+foreach(_f ProSE_peff_variant_fdr.tmp.idXML ProSE_peff_variant_chunks_500.tmp.idXML ProSE_peff_variant_fdr_pooled.tmp.idXML ProSE_peff_variant_fdr_pooled_1.tmp.idXML
+        ProSE_peff_variant_fdr_pooled_2.tmp.idXML ProSE_peff_variant_fdr_pooled_1.tmp.tsv ProSE_peff_variant_fdr_pooled_2.tmp.tsv)
+  add_test("TOPP_${_f}_no_nulls" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/${_f} "-DEXPECTED=sp|P15336|ATF2_HUMAN"
+    "-DFORBIDDEN=_NULL_;_VAR_" -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
+  set_tests_properties("TOPP_${_f}_no_nulls" PROPERTIES DEPENDS
+    "TOPP_ProSE_peff_variant_fdr;TOPP_ProSE_peff_variant_chunks_500;TOPP_ProSE_peff_variant_fdr_pooled")
+endforeach()
+# the partitions of a database do not know the windows of the variants: refused (not searched without them)
+foreach(_strategy mass compact scheduled)
+  set(_command ${_prose_peff_fdr} -Search:database:partition_strategy ${_strategy} -Search:database:chunk_size 10
+    -in ${_prose_peff_spectra} -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_partition_${_strategy}.tmp.idXML)
+  add_test(NAME "TOPP_ProSE_peff_variant_partition_${_strategy}" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=peff_variants requires database:partition_strategy"
+    -DABSENT_FILE=${TESTS_TEMP_DIR}/ProSE_peff_variant_partition_${_strategy}.tmp.idXML -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endforeach()
 # Unspecific cleavage with generated decoys: each decoy is its reversed target (it used to be the concatenated
 # reversal of every subsequence of the target, far over the 65535 residues the fragment index takes)
 add_test("TOPP_ProSE_unspecific_decoys" ${TOPP_BIN_PATH}/ProSE -test -Search:rescore false

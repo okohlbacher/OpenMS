@@ -872,14 +872,39 @@ namespace OpenMS
     defaults_.setValue("database:peff_variants", "none",
       "Sequence variants of a PEFF database (PEFF 1.0, e.g. from UniPEFF), read from the \\VariantSimple annotations "
       "of its entries. 'none': the database is searched as it is (as FASTA; the annotations are not used). 'simple': "
-      "every single-residue substitution is searched as well. For each variant, a stretch of its protein around it with "
+      "every single-residue substitution is searched as well (also one by a stop codon: the peptides that end there). For "
+      "each variant, a stretch of its protein around it with "
       "the variant residue is added to the database: its peptides that the variant changes are digested and searched "
       "like those of the proteins, with decoys generated alike (needs decoys 'generate' or 'auto' with a database "
       "without decoys, or 'ignore'). Their hits are reported on their protein, at its positions; a hit whose sequence "
       "the database holds only with a variant gets the meta value 'PEFF_variants' with them (e.g. 'sp:P04637:R175H'). "
+      "With variants, no hit of the search is mapped to a protein that has an ambiguous residue (B, J, X, Z) in the place of "
+      "one of the peptide's (otherwise up to 3 are allowed). "
       "One variant per peptide; insertions, deletions (\\VariantComplex) and the annotated modifications are not "
-      "searched. The variant peptides compete with the others in the target-decoy FDR (no separate FDR).");
+      "searched, nor are variants that no spectrum tells from the reference (I and L exchanged, N to D and Q to E: "
+      "deamidation). The variant peptides compete with the others in the target-decoy FDR, which says little about the few "
+      "variants among many PSMs: see 'database:peff_nulls'.");
     defaults_.setValidStrings("database:peff_variants", {"none", "simple"});
+    defaults_.setValue("database:peff_targets", std::vector<std::string>{},
+      "database:peff_variants: search only the variants of these proteins (e.g. 'P01116', the identifier or a part of it "
+      "between '|' or ':'), or only these variants (e.g. 'P01116:G12D' or 'P01116:12D'). Empty: all annotated variants. "
+      "The database is searched completely in any case.");
+    defaults_.setValue("database:peff_nulls", 0,
+      "database:peff_variants: estimate an FDR of the variants, with this many null substitutions per variant (0: none; "
+      "recommended: 20; fewer cannot report a single variant at 5 % FDR). That many other substitutions of the same peptide, "
+      "which are not annotated, are searched as well for every variant whose peptide has enough of them, but not for stop "
+      "codons (see 'variant_fdr' in the variant status); for a variant that adds a cleavage site, others that add one. A "
+      "variant is supported if its best score over all inputs beats those of all its nulls; the q-value is in the column "
+      "'variant_q' of the variant status (ProSE: -out_variant_status), and variants with the same mass shift between the same "
+      "two cleavage sites share it. It is too small for a variant that a common modification imitates (see "
+      "'similar_modifications' in the variant status). In particular, L to P in a peptide that starts with Q or C looks like "
+      "the loss of ammonia there: search 'Gln->pyro-Glu (N-term Q)' and 'Ammonia-loss (N-term C)' as variable modifications "
+      "as well, which removes most of these false matches. The nulls "
+      "compete with the other peptides for the spectra, as the variants do, but their hits are removed before the "
+      "rescoring and are in no output. Needs an enzyme with specific or semi-specific digestion, a closed search and no "
+      "'peptide:motif'. For selected proteins (see 'database:peff_targets'): every variant enlarges the database by about "
+      "100 residues per null.");
+    defaults_.setMinInt("database:peff_nulls", 0);
 
     defaults_.setValue("chimeric:enabled", "false",
       "Also identify precursors co-isolated with the selected one (after the andes chimeric cascade). The survey scan of "
@@ -1528,6 +1553,8 @@ namespace OpenMS
       param_pi.setValue("enzyme:specificity",
                         EnzymaticDigestion::NamesOfSpecificity[peptide_enzyme_specificity_]);
       param_pi.setValue("missing_decoy_action", "silent");
+      // (an X at the position of a variant would make its protein a holder of the variant peptide, and of those of nulls)
+      if (ctx.peff && !ctx.peff->empty()) { param_pi.setValue("aaa_max", 0); }
       indexer.setParameters(param_pi);
     }
     // peptide:protein_mapping = index: the protein occurrences of the hits' candidates are read from the index
@@ -2178,6 +2205,8 @@ namespace OpenMS
       if (calibration_enabled_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires calibration to be disabled");
       if (isOpenSearchMode_()) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires a closed search");
       if (!database_chunk_size_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires positive database:chunk_size");
+      // (its partitions index all peptides of the variant windows, not only those with the variant)
+      if (peff_variants_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "database:peff_variants requires database:partition_strategy 'protein'");
     }
     bool use_chunked = false;
     if (database_chunk_size_ > 0)
@@ -2216,7 +2245,8 @@ namespace OpenMS
       // external/suffix decoys (decoy_mode "external") would be miscounted as targets. have_decoys is false for
       // target-only (ignore), where decoys are stripped and decoy_string is empty.
       mfres.shared.db_decoy_proteins = strategy.have_decoys ? countDecoyEntries_(full_db, strategy.decoy_string, strategy.is_prefix) : 0;
-      mfres.shared.db_target_proteins = full_db.size() - mfres.shared.db_decoy_proteins;
+      if (peff_) { mfres.shared.db_decoy_proteins -= peff_->size(true); } // (windows of variants are no proteins)
+      mfres.shared.db_target_proteins = full_db.size() - (peff_ ? peff_->size() : 0) - mfres.shared.db_decoy_proteins;
 
       OPENMS_LOG_INFO << "[ProSE] open_search=" << (open_search_mode ? "true" : "false")
                       << " (precursor tolerance [-" << precursor_mass_tolerance_lower_
@@ -2519,6 +2549,7 @@ namespace OpenMS
         param_pi.setValue("enzyme:specificity",
                           EnzymaticDigestion::NamesOfSpecificity[peptide_enzyme_specificity_]);
         param_pi.setValue("missing_decoy_action", "silent");
+        if (peff_ && !peff_->empty()) { param_pi.setValue("aaa_max", 0); } // (as in the unchunked search)
         indexer.setParameters(param_pi);
         PeptideIndexing::ExitCodes indexer_exit =
             indexer.run(full_db, result.protein_ids, result.peptide_ids);
@@ -2650,7 +2681,8 @@ namespace OpenMS
         ctx_built = true;
         // (counted by the resolved decoy marker, as in the chunk-major path)
         mfres.shared.db_decoy_proteins = strategy.have_decoys ? countDecoyEntries_(ctx.db, strategy.decoy_string, strategy.is_prefix) : 0;
-        mfres.shared.db_target_proteins = ctx.db.size() - mfres.shared.db_decoy_proteins;
+        if (ctx.peff) { mfres.shared.db_decoy_proteins -= ctx.peff->size(true); } // (windows of variants are no proteins)
+        mfres.shared.db_target_proteins = ctx.db.size() - (ctx.peff ? ctx.peff->size() : 0) - mfres.shared.db_decoy_proteins;
       };
 
       mfres.per_file.reserve(in_spectra_files.size());

@@ -169,8 +169,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       bool files_overlapped = false;           ///< a file was post-processed next to the search of the next one
       std::string decoy_mode;                  ///< "generated" | "external" | "none (target-only)"
       double psm_fdr_threshold = 0.0, protein_fdr_threshold = 0.0;
-      Size db_target_proteins = 0;             ///< target entries in the searched (augmented) db
-      Size db_decoy_proteins = 0;              ///< decoy entries in the searched (augmented) db
+      Size db_target_proteins = 0;             ///< target proteins in the searched (augmented) db (no windows of variants)
+      Size db_decoy_proteins = 0;              ///< decoy proteins in the searched (augmented) db (no windows of variants)
       Size indexed_peptides = 0;               ///< peptides in the fragment index (summed over chunks)
       Size indexed_fragments = 0;              ///< theoretical fragments in the index (summed over chunks)
       double seconds_index_build = 0.0;        ///< decoy generation + fragment index build wall time
@@ -402,7 +402,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /**
      * @brief The PEFF sequence variants of the database of the last search (database:peff_variants 'simple'): their
      * windows and the status of every annotated variant (ProSEPEFF::getVariantStatus()). nullptr if the database had no
-     * variant annotations, or with database:peff_variants 'none'.
+     * variant annotations (or none that database:peff_targets names), or with database:peff_variants 'none'.
      */
     std::shared_ptr<const ProSEPEFF> getVariantWindows() const { return peff_; }
 

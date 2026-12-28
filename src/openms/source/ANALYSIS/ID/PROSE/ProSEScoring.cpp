@@ -680,6 +680,23 @@ namespace OpenMS
       peff_settings.clip_nterm_methionine = param_.getValue("peptide:clip_nterm_methionine").toBool();
       peff_settings.fixed_modifications = modifications_fixed_;
       peff_settings.variable_modifications = modifications_variable_;
+      peff_settings.peptide_min_length = peptide_min_size_;
+      peff_settings.missed_cleavages = peptide_missed_cleavages_;
+      peff_settings.full_specificity = peptide_enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL;
+      peff_settings.targets = ListUtils::toStringList<std::string>(param_.getValue("database:peff_targets"));
+      peff_settings.nulls = static_cast<int>(param_.getValue("database:peff_nulls"));
+      if (peff_settings.nulls > 0 && isOpenSearchMode_())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          paramName_("database:peff_nulls") + " needs a closed search: an open search matches a variant peptide as the "
+          "peptide of the protein with a mass shift.");
+      }
+      if (peff_settings.nulls > 0 && !param_.getValue("peptide:motif").toString().empty())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          paramName_("database:peff_nulls") + " needs a search without " + paramName_("peptide:motif") + ": a null can "
+          "lack the motif that the variant has.");
+      }
       peff = std::make_shared<ProSEPEFF>();
       const Size n_windows = peff->addVariantWindows(db, peff_settings);
       if (n_windows > 0 && reuses_decoys)
@@ -712,6 +729,12 @@ namespace OpenMS
       }
       // (kept without windows if it has annotated variants: their status, getVariantWindows())
       if (n_windows == 0 && peff->getVariantStatus().empty()) { peff.reset(); }
+    }
+    else if (static_cast<int>(param_.getValue("database:peff_nulls")) > 0
+             || !ListUtils::toStringList<std::string>(param_.getValue("database:peff_targets")).empty())
+    {
+      OPENMS_LOG_WARN << "[ProSE] database:peff_nulls and database:peff_targets have no effect without "
+                      << "database:peff_variants 'simple': no sequence variants are searched." << std::endl;
     }
 
     // 2. Generate decoys by reversing the (remaining) target proteins.
@@ -900,17 +923,24 @@ namespace OpenMS
     // Follow-up issue: pool calibration PSMs across the first K chunks of the
     // main search loop, so calibration quality becomes independent of
     // chunk_size.
-    const Size cal_target = std::min(
-        std::max<Size>(database_chunk_size_, Size(1)),
-        full_db.size());
+    //
+    // Not the windows of sequence variants (database:peff_variants): with nulls they can outnumber the proteins, and
+    // their peptides are mostly not in the sample.
+    std::vector<Size> proteins;
+    proteins.reserve(full_db.size());
+    for (Size i = 0; i < full_db.size(); ++i)
+    {
+      if (!peff_ || peff_->find(full_db[i].identifier) == nullptr) { proteins.push_back(i); }
+    }
+    const Size cal_target = std::min(std::max<Size>(database_chunk_size_, Size(1)), proteins.size());
     if (cal_target >= full_db.size()) return full_db;
 
-    const Size stride = std::max<Size>(1, full_db.size() / cal_target);
+    const Size stride = std::max<Size>(1, proteins.size() / std::max<Size>(1, cal_target));
     std::vector<FASTAFile::FASTAEntry> cal_db;
     cal_db.reserve(cal_target);
-    for (Size i = 0; i < full_db.size() && cal_db.size() < cal_target; i += stride)
+    for (Size i = 0; i < proteins.size() && cal_db.size() < cal_target; i += stride)
     {
-      cal_db.push_back(full_db[i]);
+      cal_db.push_back(full_db[proteins[i]]);
     }
     return cal_db;
   }
@@ -1809,6 +1839,7 @@ namespace OpenMS
     param_pi.setValue("enzyme:specificity",
                       EnzymaticDigestion::NamesOfSpecificity[peptide_enzyme_specificity_]);
     param_pi.setValue("missing_decoy_action", "silent");
+    if (peff_ && !peff_->empty()) { param_pi.setValue("aaa_max", 0); } // (as in the unchunked search)
     indexer.setParameters(param_pi);
 
     PeptideIndexing::ExitCodes indexer_exit = indexer.run(full_db, protein_ids, peptide_ids);

@@ -423,10 +423,12 @@ START_SECTION((std::vector<VariantCounts> countPSMs(const std::vector<const Pept
   for (std::string line; std::getline(in, line);) { lines.push_back(line); }
   TEST_EQUAL(lines.size(), 5)
   ABORT_IF(lines.size() != 5)
-  TEST_STRING_EQUAL(lines[0], "protein\tposition\tvariant\tkind\tstatus\treason\twindow\tpsms\tpsms_q\truns_q\tbest_q\treference_psms_q")
-  TEST_STRING_EQUAL(lines[1], "sp:P01\t30\t30-32|AG\tcomplex\tnot_searched\tcomplex_not_supported\t\t0\t0\t0\t\t0")
-  TEST_STRING_EQUAL(lines[2], "sp:P01\t10\tG10A\tsimple\tsearched\t\tsp:P01_VAR_G10A\t3\t2\t2\t0.001\t0")
-  TEST_STRING_EQUAL(lines[4], "sp:P01\t2\tS2S\tsimple\tnot_searched\tsame_as_reference\t\t0\t0\t0\t\t0")
+  TEST_STRING_EQUAL(lines[0], "protein\tposition\tvariant\tkind\tstatus\treason\twindow\tpsms\tpsms_q\truns_q\tbest_q\treference_psms_q"
+    "\tlocus\tvariant_fdr\tvariant_q\tflanking_ions\tnot_separated_from\tsimilar_modifications")
+  TEST_STRING_EQUAL(lines[1], "sp:P01\t30\t30-32|AG\tcomplex\tnot_searched\tcomplex_not_supported\t\t0\t0\t0\t\t0\t\t\t\t\t\t")
+  TEST_STRING_EQUAL(lines[2], "sp:P01\t10\tG10A\tsimple\tsearched\t\tsp:P01_VAR_G10A\t3\t2\t2\t0.001\t0"
+    "\tVLGFHQR+14.0157\toff\t\t\t\tN-methylglycine (G)") // (no fragment annotations)
+  TEST_STRING_EQUAL(lines[4], "sp:P01\t2\tS2S\tsimple\tnot_searched\tsame_as_reference\t\t0\t0\t0\t\t0\t\t\t\t\t\t")
   TEST_EXCEPTION(Exception::UnableToCreateFile, peff.storeVariantStatus("/does/not/exist/status.tsv", {&run1}, 0.01))
 }
 END_SECTION

@@ -636,7 +636,17 @@ class ProSE :
                           "PSMs without a variant at q <= 0.01 that cover its position on the protein (the reference sequence "
                           "observed). The PSMs as in the -out files (after the FDR filters); without q-values (no rescoring, "
                           "FDR:PSM 0) every reported PSM counts. A variant that is not searched cannot be found: it is 'not "
-                          "detected' only if it was searched.", false);
+                          "detected' only if it was searched. 'variant_q' (-Search:database:peff_nulls) is the q-value over all "
+                          "inputs of what is tested, the mass shift between two cleavage sites ('locus'): all variants with the "
+                          "same 'locus' have it, also those of other proteins and those without a PSM. It supports a variant only "
+                          "if the variant has PSMs of its own ('psms'); the q-values of the PSMs are none of the variants. "
+                          "'variant_fdr' says whether the variant was tested, or why not ('off': without nulls, 'too_few_nulls', "
+                          "'not_testable': no searched peptide could count for it, 'stop_gain'); a tested variant without "
+                          "'variant_q': no PSM that counts for it or for its nulls. The other columns "
+                          "help to judge a variant: the bonds next to its residue with a fragment ion (0 to 2), the variants of "
+                          "the same mass between the same two cleavage sites that no fragment ion tells apart from it (both need "
+                          "the fragment annotation of the PSMs, -Search:annotate:PSM), and the modifications of the reference residue "
+                          "with (nearly) its mass shift.", false);
       setValidFormats_("out_variant_status", ListUtils::create<std::string>("tsv"));
 
       registerOutputDir_("out_mod_analysis_dir", "<dir>", "", "Optional directory to write modification-analysis tables (delta-mass, PTM stats) when running in open-search mode. When set, per-file tables are written using each input file's basename and an additional aggregate table is written across all input files. The analysis covers the PSMs of each input that pass 'Search:FDR:PSM', before the protein FDR (the evidence for the mass shifts, also of PSMs whose proteins the protein FDR removes). Has no effect in closed-search mode.", false, true);
@@ -2206,13 +2216,30 @@ class ProSE :
       // reported at the end, after the other outputs --
       const std::string out_variant_status = getStringOption_("out_variant_status");
       bool variant_status_failed = false;
+      if (const std::shared_ptr<const ProSEPEFF> peff = sse.getVariantWindows(); peff != nullptr)
+      {
+        const std::vector<ProSEPEFF::Locus>& loci = peff->getLoci();
+        const std::vector<double> q_values = peff->getLocusQValues();
+        const Size tested = std::count_if(loci.begin(), loci.end(), [](const ProSEPEFF::Locus& locus) { return locus.nulls > 0; });
+        const auto supported = [&q_values](double level)
+        {
+          return std::count_if(q_values.begin(), q_values.end(), [level](double q) { return q >= 0.0 && q <= level; });
+        };
+        if (tested > 0)
+        {
+          OPENMS_LOG_INFO << "[ProSE] Variant FDR: " << supported(0.05) << " of " << tested << " tested variants (mass shifts of a "
+                          << "peptide) are supported at 5 % FDR, " << supported(0.01) << " at 1 %"
+                          << (out_variant_status.empty() ? " (see -out_variant_status)." : ".") << endl;
+        }
+      }
       if (!out_variant_status.empty())
       {
         const std::shared_ptr<const ProSEPEFF> peff = sse.getVariantWindows();
         if (peff == nullptr)
         {
           OPENMS_LOG_WARN << "-out_variant_status: no sequence variants were read (the database has no PEFF variant "
-                          << "annotations, or -Search:database:peff_variants is 'none'); the table has no rows." << endl;
+                          << "annotations, or none for -Search:database:peff_targets, or -Search:database:peff_variants is "
+                          << "'none'); the table has no rows." << endl;
         }
         std::vector<const PeptideIdentificationList*> runs;
         for (const ProSEAlgorithm::SearchResult& result : mfres.per_file)
