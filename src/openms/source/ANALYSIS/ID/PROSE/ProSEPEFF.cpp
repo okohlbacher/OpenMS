@@ -305,7 +305,7 @@ namespace OpenMS
     if (settings.nulls > 0 && !segment_decoys)
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "database:peff_nulls (the FDR of the variants) needs an enzyme with specific or semi-specific digestion: the nulls "
+        "database:peff_nulls (candidates among the variants) needs an enzyme with specific or semi-specific digestion: the nulls "
         "of a variant are other substitutions of its peptide between two cleavage sites.");
     }
     // The cleavage segments with annotated variants (I = L): the entry and position of the first one that is searched, all

@@ -6,7 +6,7 @@
 // $Authors:  $
 // --------------------------------------------------------------------------
 
-// ProSEPEFF: which variants are searched, and the FDR of the variants (null substitutions, database:peff_nulls).
+// ProSEPEFF: which variants are searched, and the q-values of the variants (null substitutions, database:peff_nulls).
 // The windows of the variants themselves are tested in ProSEPEFF_test.
 
 #include <OpenMS/CONCEPT/ClassTest.h>
@@ -379,7 +379,7 @@ namespace
   }
 
   // the variants with a q-value of at most @p level
-  set<string> supported(const ProSEPEFF& peff, double level)
+  set<string> candidates(const ProSEPEFF& peff, double level)
   {
     const vector<double> q = peff.getLocusQValues();
     set<string> names;
@@ -1551,7 +1551,7 @@ START_SECTION(std::shared_ptr<const FragmentIndex::ExcludedPeptides> excludedPep
       TEST_EQUAL(best.metaValueExists(ProSEPEFF::variantMetaValue()), false)
       TEST_EQUAL(best.getPeptideEvidences().size(), 1)
       TEST_STRING_EQUAL(best.getPeptideEvidences()[0].getProteinAccession(), "Q")
-      TEST_EQUAL(supported(*algorithm.getVariantWindows(), 0.05).size(), 0)
+      TEST_EQUAL(candidates(*algorithm.getVariantWindows(), 0.05).size(), 0)
     }
   }
 }
@@ -1783,7 +1783,7 @@ START_SECTION(([EXTRA] countPSMs(): I and L at one position, storeVariantStatus(
 }
 END_SECTION
 
-START_SECTION(([EXTRA] complete searches: the variants in the sample are supported, the others are not, no null is reported))
+START_SECTION(([EXTRA] complete searches: the variants in the sample are candidates, the others hardly ever, no null is reported))
 {
   TEST_EQUAL(data().present.size(), 8)
   TEST_EQUAL(data().absent.size() > 40, true)
@@ -1806,15 +1806,15 @@ START_SECTION(([EXTRA] complete searches: the variants in the sample are support
     const Result r = search(data().annotated, configurations[k]);
     TEST_EQUAL(r.exit_code == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
     ABORT_IF(r.peff == nullptr)
-    // (at 5 % FDR with 8 present variants, one of the 52 absent ones is supported now and then)
-    const set<string> found = supported(*r.peff, 0.05);
+    // (at a q-value of 0.05 with 8 present variants, one of the 52 absent ones is a candidate now and then)
+    const set<string> found = candidates(*r.peff, 0.05);
     TEST_EQUAL(includes(found.begin(), found.end(), data().present.begin(), data().present.end()), true)
     TEST_EQUAL(found.size() <= data().present.size() + 2, true)
     TEST_EQUAL(namesWindow(r), false)
     Size nulls = 0;
     for (const ProSEPEFF::Locus& locus : r.peff->getLoci()) { nulls += locus.nulls; }
     TEST_EQUAL(nulls, 20 * (data().present.size() + data().absent.size()))
-    // modified peptides are taken for variants that are not in the sample: they have PSMs, but no support
+    // modified peptides are taken for variants that are not in the sample: they have PSMs, but no small q-value
     set<string> with_psms;
     const vector<ProSEPEFF::VariantCounts> counts = r.peff->countPSMs({&r.peptides}, 1.0);
     for (Size n = 0; n < counts.size(); ++n)
@@ -1873,7 +1873,7 @@ START_SECTION(([EXTRA] complete search: another protein with X at the position o
     extra.setValue("database:chunk_size", chunk_size);
     const Result r = search(db, extra);
     ABORT_IF(r.peff == nullptr)
-    const set<string> found = supported(*r.peff, 0.05);
+    const set<string> found = candidates(*r.peff, 0.05);
     TEST_EQUAL(includes(found.begin(), found.end(), data().present.begin(), data().present.end()), true)
     Size of_variants = 0;
     for (const ProSEPEFF::VariantCounts& c : r.peff->countPSMs({&r.peptides}, 1.0)) { of_variants += c.psms > 0; }

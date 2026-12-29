@@ -74,7 +74,7 @@ namespace OpenMS
    * getVariantStatus() records every annotated variant with whether it is searched and why not; storeVariantStatus()
    * writes it with the PSMs of each variant.
    *
-   * <b>The FDR of the variants</b> (Settings::nulls, database:peff_nulls). Few variant PSMs among many PSMs of the
+   * <b>Candidates among the variants</b> (Settings::nulls, database:peff_nulls). Few variant PSMs among many PSMs of the
    * proteins: the FDR of all PSMs says nothing about them, a decoy-based FDR of their own has too few decoys, and most
    * false variant PSMs are modified peptides of the same protein region, which reversed decoys do not imitate. Instead,
    * every variant competes with substitutions of the same peptide that nobody annotated, its @em nulls:
@@ -107,13 +107,19 @@ namespace OpenMS
    *   loci) (Emery et al., RECOMB 2020, max method). getLocusQValues() has the q-values.
    * The q-value is that of the locus: which of its variants it is, only the fragment ions between them tell
    * (storeVariantStatus()). It needs nulls that are as likely matched by chance as the annotated variants. A variant that
-   * something common imitates is matched more often, and its q-value is too small:
+   * something common imitates is matched more often, and its q-value is too small. The loci with a small q-value are
+   * therefore candidates to be confirmed (see database:peff_nulls), not results at that FDR: in two tests with known
+   * genotypes, about 3 % and 7 % of those with a q-value of at most 0.05 were false, and far more of those whose reference
+   * peptide has many PSMs. Known causes:
    * - a modification of the reference residue with its mass shift (storeVariantStatus() lists them), or one of another
    *   residue or of a peptide terminus (not listed);
    * - the loss of NH3 at an N-terminal Q or C, which L -> P in such a peptide resembles, one 13C peak on (listed). With
    *   Gln->pyro-Glu (N-term Q) and Ammonia-loss (N-term C) as variable modifications of the search, the reference peptide
    *   competes for these spectra, which removes most of these matches;
-   * - a 13C precursor peak of the reference peptide: D -> N and E -> Q resemble the first, P -> T the third and fourth.
+   * - an isotope peak of the reference peptide: its monoisotopic peak resembles the first 13C peak of a variant D -> N or
+   *   E -> Q, its third and fourth 13C peaks resemble P -> T;
+   * - the loss of H2O, which D -> N or E -> Q together with the loss of NH3 at an N-terminal Q or C equals (e.g.
+   *   Glu->pyro-Glu and an N-terminal E -> Q). No null has the mass shift of D -> N and E -> Q, so nothing corrects for them.
    */
   class OPENMS_DLLAPI ProSEPEFF
   {
@@ -145,7 +151,7 @@ namespace OpenMS
       /// is given by its identifier or a part of it between '|' or ':' (e.g. P01116 for sp|P01116|RASK_HUMAN), a variant
       /// with or without the residue it replaces ("12D"; a wrong one is no variant of the protein).
       StringList targets;
-      Size nulls = 0; ///< null substitutions per locus for the FDR of the variants (database:peff_nulls), 0: none
+      Size nulls = 0; ///< null substitutions per locus for the q-values of the variants (database:peff_nulls), 0: none
     };
 
     /// A window (target or decoy) of the database
@@ -163,7 +169,7 @@ namespace OpenMS
       bool null = false;             ///< whether the variant is a null of its locus (or the decoy of one)
     };
 
-    /// What the FDR of the variants tests: a mass shift of a cleavage segment (see class description)
+    /// What the nulls test: a mass shift of a cleavage segment (see class description)
     struct Locus
     {
       std::string segment;           ///< the cleavage segment of the protein, without the variant
@@ -368,8 +374,9 @@ namespace OpenMS
      * - locus: the segment and the mass shift that are tested, e.g. "LVVVGAGGVGK+58.0055"
      * - variant_fdr: "tested", or why not: "off" (no nulls), "too_few_nulls" (Locus::nulls), "not_testable"
      *   (Locus::testable), "stop_gain" (empty: not searched)
-     * - variant_q: the q-value of the locus over all runs, also for a variant without PSMs (that of the others of its locus);
-     *   empty: not tested, or no hit that counts for its score or that of its nulls (see class description)
+     * - variant_q: the q-value of the locus over all runs, not an FDR to report the variant at (see class description), also
+     *   for a variant without PSMs (that of the others of its locus); empty: not tested, or no hit that counts for its score
+     *   or that of its nulls (see class description)
      * - flanking_ions: VariantCounts::flanking_ions (empty: no passing PSM with fragment annotations)
      * - not_separated_from: the variants of VariantCounts::not_separated, comma-separated
      * - similar_modifications: the UniMod modifications of the reference residue with the mass shift of the variant (within

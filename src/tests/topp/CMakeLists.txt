@@ -6694,8 +6694,8 @@ add_test("TOPP_ProSE_peff_variants" ${TOPP_BIN_PATH}/ProSE -test ${_prose_librar
 add_test("TOPP_ProSE_peff_variants_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variants_status.tmp.tsv
   -in2 ${DATA_DIR_TOPP}/ProSE_peff_variants_status.tsv)
 set_tests_properties("TOPP_ProSE_peff_variants_status" PROPERTIES DEPENDS "TOPP_ProSE_peff_variants")
-# FDR of the variants (database:peff_nulls): 8 proteins with a residue changed in the database and the one of the sample
-# annotated (supported, variant_q 1 / (20 * 8)), 15 with one or two that are not in the sample, and one with X at the position
+# candidates among the variants (database:peff_nulls): 8 proteins with a residue changed in the database and the one of the sample
+# annotated (candidates, variant_q 1 / (20 * 8)), 15 with one or two that are not in the sample, and one with X at the position
 # of a variant of another
 set(_prose_peff_fdr ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
   -database ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr.peff -Search:database:peff_variants simple -Search:database:peff_nulls 20)
@@ -6703,7 +6703,7 @@ set(_prose_peff_spectra ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.
 set(_command ${_prose_peff_fdr} -Search:rescore false -in ${_prose_peff_spectra}
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.idXML -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.tsv)
 add_test(NAME "TOPP_ProSE_peff_variant_fdr" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
-  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 8 of 24 tested .* 8 at 1 %" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  "-DEXPECTED_OUTPUT_REGEX=Variant candidates: 8 of 24 tested .* 8 have one <= 0.01.*not an FDR to report them at" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # (-absdiff: best_q depends on the number of target PSMs, see Test 6)
 add_test("TOPP_ProSE_peff_variant_fdr_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_fdr.tmp.tsv
   -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_fdr_status.tsv -absdiff 0.002)
@@ -6711,13 +6711,13 @@ add_test("TOPP_ProSE_peff_variant_fdr_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Pro
 set(_command ${_prose_peff_fdr} -Search:rescore false -Search:FDR:PSM 0.0001 -in ${_prose_peff_spectra}
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_no_psms.tmp.idXML)
 add_test(NAME "TOPP_ProSE_peff_variant_fdr_no_psms" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
-  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 0 of 24 tested .* 0 at 1 %" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  "-DEXPECTED_OUTPUT_REGEX=Variant candidates: 0 of 24 tested .* 0 have one <= 0.01" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # only the variants of -Search:database:peff_targets (a protein, a variant), and a warning for one that is not annotated
 set(_command ${_prose_peff_fdr} -Search:rescore false -in ${_prose_peff_spectra}
   -Search:database:peff_targets P15336 Q8N8F7:58G Q99999
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.idXML -out_variant_status ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.tsv)
 add_test(NAME "TOPP_ProSE_peff_variant_targets" COMMAND ${CMAKE_COMMAND} "-DCOMMAND=${_command}" -DEXPECTED_CODE=0
-  "-DEXPECTED_OUTPUT_REGEX=Variant FDR: 2 of 2 tested .* 0 at 1 %.*no variant annotated in the database for Q99999"
+  "-DEXPECTED_OUTPUT_REGEX=Variant candidates: 2 of 2 tested .* 0 have one <= 0.01.*no variant annotated in the database for Q99999"
   -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 add_test("TOPP_ProSE_peff_variant_targets_status" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_peff_variant_targets.tmp.tsv
   -in2 ${DATA_DIR_TOPP}/ProSE_peff_variant_targets_status.tsv -absdiff 0.002)

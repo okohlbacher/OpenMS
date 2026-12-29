@@ -634,13 +634,15 @@ class ProSE :
                           "'unknown_residue'), and its PSMs over all inputs: the target PSMs (best hit per spectrum) with the "
                           "variant, those at a q-value <= 0.01 and the inputs with such a PSM, the best q-value, and the target "
                           "PSMs without a variant at q <= 0.01 that cover its position on the protein (the reference sequence "
-                          "observed). The PSMs as in the -out files (after the FDR filters); without q-values (no rescoring, "
+                          "observed, 'reference_psms_q'). The PSMs as in the -out files (after the FDR filters); without q-values (no rescoring, "
                           "FDR:PSM 0) every reported PSM counts. A variant that is not searched cannot be found: it is 'not "
-                          "detected' only if it was searched. 'variant_q' (-Search:database:peff_nulls) is the q-value over all "
+                          "detected' only if it was searched. 'variant_q' (-Search:database:peff_nulls) finds the candidates among the "
+                          "variants and is not an FDR to report them at (see there). It is the q-value over all "
                           "inputs of what is tested, the mass shift between two cleavage sites ('locus'): all variants with the "
-                          "same 'locus' have it, also those of other proteins and those without a PSM. It supports a variant only "
-                          "if the variant has PSMs of its own ('psms'; for a list of a few dozen variants better one at a q-value <= "
-                          "0.01, 'psms_q'); the q-values of the PSMs are none of the variants. "
+                          "same 'locus' have it, also those of other proteins and those without a PSM. A variant is a candidate only "
+                          "if 'variant_q' is small (e.g. at most 0.05) and it has PSMs of its own ('psms'; for a list of a few dozen "
+                          "variants better one at a q-value <= 0.01, 'psms_q'). The q-values of the PSMs ('best_q') are not those of "
+                          "the variants. "
                           "'variant_fdr' says whether the variant was tested, or why not ('off': without nulls, 'too_few_nulls', "
                           "'not_testable': no searched peptide could count for it, e.g. because all are peptides of a protein as well, "
                           "with I and L taken as the same, 'stop_gain'); a tested variant without "
@@ -648,7 +650,7 @@ class ProSE :
                           "help to judge a variant: the bonds next to its residue with a fragment ion (0 to 2), the variants of "
                           "the same mass between the same two cleavage sites that no fragment ion tells apart from it (both need "
                           "the fragment annotation of the PSMs, -Search:annotate:PSM), and the modifications of the reference residue "
-                          "with (nearly) its mass shift.", false);
+                          "with (nearly) its mass shift ('similar_modifications').", false);
       setValidFormats_("out_variant_status", ListUtils::create<std::string>("tsv"));
 
       registerOutputDir_("out_mod_analysis_dir", "<dir>", "", "Optional directory to write modification-analysis tables (delta-mass, PTM stats) when running in open-search mode. When set, per-file tables are written using each input file's basename and an additional aggregate table is written across all input files. The analysis covers the PSMs of each input that pass 'Search:FDR:PSM', before the protein FDR (the evidence for the mass shifts, also of PSMs whose proteins the protein FDR removes). Has no effect in closed-search mode.", false, true);
@@ -2232,7 +2234,7 @@ class ProSE :
         {
           const std::vector<double> q_values = peff->getLocusQValues();
           const std::vector<ProSEPEFF::VariantCounts> counts = peff->countPSMs(runs, 0.01);
-          const auto supported = [&](const double level) // (with a PSM left after the rescoring and the FDR filters)
+          const auto candidates = [&](const double level) // (with a PSM left after the rescoring and the FDR filters)
           {
             Size n = 0;
             for (Size k = 0; k < loci.size(); ++k)
@@ -2242,9 +2244,10 @@ class ProSE :
             }
             return n;
           };
-          OPENMS_LOG_INFO << "[ProSE] Variant FDR: " << supported(0.05) << " of " << tested << " tested variants (mass shifts of a "
-                          << "peptide) are supported at 5 % FDR, " << supported(0.01) << " at 1 %"
-                          << (out_variant_status.empty() ? " (see -out_variant_status)." : ".") << endl;
+          OPENMS_LOG_INFO << "[ProSE] Variant candidates: " << candidates(0.05) << " of " << tested << " tested variants (mass shifts "
+                          << "of a peptide) have a q-value <= 0.05 against their null substitutions, " << candidates(0.01)
+                          << " have one <= 0.01" << (out_variant_status.empty() ? " (see -out_variant_status)" : "")
+                          << ". The q-value is not an FDR to report them at: confirm them first, see -Search:database:peff_nulls." << endl;
         }
       }
       if (!out_variant_status.empty())
